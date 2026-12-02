@@ -1,0 +1,879 @@
+{
+  "uid": "job-tracker",
+  "title": "Job Tracker",
+  "tags": [
+    "jobs"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5m",
+  "time": {
+    "from": "now-6M",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Tracked",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT COUNT(*) AS value FROM applications",
+          "queryText": "SELECT COUNT(*) AS value FROM applications",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6b6f76"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Applied",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT COUNT(*) AS value FROM applications WHERE status NOT IN ('saved')",
+          "queryText": "SELECT COUNT(*) AS value FROM applications WHERE status NOT IN ('saved')",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3274d9"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Response rate",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT ROUND(100.0 * SUM(status IN ('assessment','interview','offer','rejected')) / MAX(1, SUM(status <> 'saved')), 1) AS value FROM applications",
+          "queryText": "SELECT ROUND(100.0 * SUM(status IN ('assessment','interview','offer','rejected')) / MAX(1, SUM(status <> 'saved')), 1) AS value FROM applications",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8f3bb8"
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Interviews",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT COUNT(*) AS value FROM applications WHERE status = 'interview' OR id IN (SELECT application_id FROM status_events WHERE status='interview')",
+          "queryText": "SELECT COUNT(*) AS value FROM applications WHERE status = 'interview' OR id IN (SELECT application_id FROM status_events WHERE status='interview')",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#e0a400"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Offers",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT COUNT(*) AS value FROM applications WHERE status = 'offer'",
+          "queryText": "SELECT COUNT(*) AS value FROM applications WHERE status = 'offer'",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#37872d"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Jobs found (7d)",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT COUNT(*) AS value FROM jobs WHERE discovered_at >= datetime('now','-7 days')",
+          "queryText": "SELECT COUNT(*) AS value FROM jobs WHERE discovered_at >= datetime('now','-7 days')",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#1f9eaa"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Applications per week",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "time series",
+          "rawQueryText": "SELECT CAST(strftime('%s', date(applied_at, 'weekday 0', '-6 days')) AS INTEGER) AS time, COUNT(*) AS applications\nFROM applications WHERE applied_at IS NOT NULL\n  AND applied_at >= datetime($__from / 1000, 'unixepoch') AND applied_at <= datetime($__to / 1000, 'unixepoch')\nGROUP BY 1 ORDER BY 1",
+          "queryText": "SELECT CAST(strftime('%s', date(applied_at, 'weekday 0', '-6 days')) AS INTEGER) AS time, COUNT(*) AS applications\nFROM applications WHERE applied_at IS NOT NULL\n  AND applied_at >= datetime($__from / 1000, 'unixepoch') AND applied_at <= datetime($__to / 1000, 'unixepoch')\nGROUP BY 1 ORDER BY 1",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "barAlignment": 0,
+            "lineWidth": 1
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3274d9"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "barchart",
+      "title": "Current status",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT status, COUNT(*) AS applications FROM applications GROUP BY status\nORDER BY CASE status WHEN 'saved' THEN 0 WHEN 'applied' THEN 1 WHEN 'assessment' THEN 2 WHEN 'interview' THEN 3 WHEN 'offer' THEN 4 WHEN 'rejected' THEN 5 WHEN 'withdrawn' THEN 6 ELSE 7 END",
+          "queryText": "SELECT status, COUNT(*) AS applications FROM applications GROUP BY status\nORDER BY CASE status WHEN 'saved' THEN 0 WHEN 'applied' THEN 1 WHEN 'assessment' THEN 2 WHEN 'interview' THEN 3 WHEN 'offer' THEN 4 WHEN 'rejected' THEN 5 WHEN 'withdrawn' THEN 6 ELSE 7 END",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "xField": "status",
+        "showValue": "auto",
+        "legend": {
+          "showLegend": false
+        },
+        "colorByField": "status"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3274d9"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "Funnel",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 4,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT\n  SUM(status <> 'saved') AS \"Applied\",\n  SUM(status IN ('assessment','interview','offer','rejected')) AS \"Heard back\",\n  (SELECT COUNT(DISTINCT application_id) FROM status_events WHERE status IN ('assessment','interview','offer')) AS \"Assessment / interview\",\n  SUM(status = 'offer') AS \"Offer\"\nFROM applications",
+          "queryText": "SELECT\n  SUM(status <> 'saved') AS \"Applied\",\n  SUM(status IN ('assessment','interview','offer','rejected')) AS \"Heard back\",\n  (SELECT COUNT(DISTINCT application_id) FROM status_events WHERE status IN ('assessment','interview','offer')) AS \"Assessment / interview\",\n  SUM(status = 'offer') AS \"Offer\"\nFROM applications",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-BlPu"
+          },
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Jobs discovered per day",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "time series",
+          "rawQueryText": "SELECT CAST(strftime('%s', date(discovered_at)) AS INTEGER) AS time,\n  SUM(is_internship) AS internship, SUM(1 - is_internship) AS \"full-time / other\"\nFROM jobs WHERE discovered_at >= datetime($__from / 1000, 'unixepoch')\nGROUP BY 1 ORDER BY 1",
+          "queryText": "SELECT CAST(strftime('%s', date(discovered_at)) AS INTEGER) AS time,\n  SUM(is_internship) AS internship, SUM(1 - is_internship) AS \"full-time / other\"\nFROM jobs WHERE discovered_at >= datetime($__from / 1000, 'unixepoch')\nGROUP BY 1 ORDER BY 1",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "piechart",
+      "title": "Internship / co-op vs full-time (applications)",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT CASE WHEN j.is_internship = 1 OR lower(a.title) LIKE '%intern%' OR lower(a.title) LIKE '%co-op%'\n  OR lower(a.title) LIKE '%coop%' OR lower(a.title) LIKE '%student%' THEN 'Internship / co-op'\n  WHEN a.title IS NULL AND j.id IS NULL THEN 'Unknown' ELSE 'Full-time / other' END AS kind,\n  COUNT(*) AS n FROM applications a LEFT JOIN jobs j ON j.id = a.job_id GROUP BY 1",
+          "queryText": "SELECT CASE WHEN j.is_internship = 1 OR lower(a.title) LIKE '%intern%' OR lower(a.title) LIKE '%co-op%'\n  OR lower(a.title) LIKE '%coop%' OR lower(a.title) LIKE '%student%' THEN 'Internship / co-op'\n  WHEN a.title IS NULL AND j.id IS NULL THEN 'Unknown' ELSE 'Full-time / other' END AS kind,\n  COUNT(*) AS n FROM applications a LEFT JOIN jobs j ON j.id = a.job_id GROUP BY 1",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "pieType": "donut",
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "piechart",
+      "title": "Where jobs are",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 12,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT COALESCE(NULLIF(TRIM(SUBSTR(location, 1, INSTR(location || ',', ',') - 1)), ''), 'Unknown') AS city, COUNT(*) AS n\nFROM jobs GROUP BY 1 ORDER BY n DESC LIMIT 8",
+          "queryText": "SELECT COALESCE(NULLIF(TRIM(SUBSTR(location, 1, INSTR(location || ',', ',') - 1)), ''), 'Unknown') AS city, COUNT(*) AS n\nFROM jobs GROUP BY 1 ORDER BY n DESC LIMIT 8",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "pieType": "pie",
+        "legend": {
+          "showLegend": true,
+          "placement": "right",
+          "displayMode": "list"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "All applications",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT a.company AS Company, a.title AS Role, a.status AS Status, date(a.applied_at) AS Applied,\n  date(a.last_update_at) AS \"Last update\", CAST(julianday('now') - julianday(COALESCE(a.applied_at, a.created_at)) AS INTEGER) AS \"Days open\",\n  CASE WHEN j.is_internship = 1 THEN 'Intern' ELSE COALESCE(j.employment_type, '') END AS Type, COALESCE(a.location, j.location, '') AS Location,\n  COALESCE(j.hiring_manager, '') AS \"Hiring manager\"\nFROM applications a LEFT JOIN jobs j ON j.id = a.job_id ORDER BY a.last_update_at DESC",
+          "queryText": "SELECT a.company AS Company, a.title AS Role, a.status AS Status, date(a.applied_at) AS Applied,\n  date(a.last_update_at) AS \"Last update\", CAST(julianday('now') - julianday(COALESCE(a.applied_at, a.created_at)) AS INTEGER) AS \"Days open\",\n  CASE WHEN j.is_internship = 1 THEN 'Intern' ELSE COALESCE(j.employment_type, '') END AS Type, COALESCE(a.location, j.location, '') AS Location,\n  COALESCE(j.hiring_manager, '') AS \"Hiring manager\"\nFROM applications a LEFT JOIN jobs j ON j.id = a.job_id ORDER BY a.last_update_at DESC",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "saved": {
+                        "color": "#8a8f98",
+                        "index": 0,
+                        "text": "Saved"
+                      },
+                      "applied": {
+                        "color": "#3274d9",
+                        "index": 1,
+                        "text": "Applied"
+                      },
+                      "assessment": {
+                        "color": "#8f3bb8",
+                        "index": 2,
+                        "text": "Assessment"
+                      },
+                      "interview": {
+                        "color": "#e0a400",
+                        "index": 3,
+                        "text": "Interview"
+                      },
+                      "offer": {
+                        "color": "#37872d",
+                        "index": 4,
+                        "text": "Offer"
+                      },
+                      "rejected": {
+                        "color": "#c4162a",
+                        "index": 5,
+                        "text": "Rejected"
+                      },
+                      "withdrawn": {
+                        "color": "#6b6f76",
+                        "index": 6,
+                        "text": "Withdrawn"
+                      },
+                      "ghosted": {
+                        "color": "#a3a3a3",
+                        "index": 7,
+                        "text": "Ghosted"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Recent status changes",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 14,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT datetime(e.occurred_at) AS \"When (UTC)\", a.company AS Company, a.title AS Role, e.status AS Status, e.source AS Source,\n  COALESCE(e.email_subject, '') AS Email\nFROM status_events e JOIN applications a ON a.id = e.application_id\nORDER BY e.occurred_at DESC LIMIT 50",
+          "queryText": "SELECT datetime(e.occurred_at) AS \"When (UTC)\", a.company AS Company, a.title AS Role, e.status AS Status, e.source AS Source,\n  COALESCE(e.email_subject, '') AS Email\nFROM status_events e JOIN applications a ON a.id = e.application_id\nORDER BY e.occurred_at DESC LIMIT 50",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Newest discovered jobs",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 30,
+        "w": 10,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT date(posted_at) AS Posted, title AS Role, company AS Company, CASE WHEN is_internship THEN 'Intern' ELSE COALESCE(employment_type,'') END AS Type,\n  location AS Location, COALESCE(hiring_manager, '') AS \"Hiring manager\", url AS Link\nFROM jobs ORDER BY discovered_at DESC LIMIT 50",
+          "queryText": "SELECT date(posted_at) AS Posted, title AS Role, company AS Company, CASE WHEN is_internship THEN 'Intern' ELSE COALESCE(employment_type,'') END AS Type,\n  location AS Location, COALESCE(hiring_manager, '') AS \"Hiring manager\", url AS Link\nFROM jobs ORDER BY discovered_at DESC LIMIT 50",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Link"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open",
+                    "url": "${__value.raw}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Scraper runs",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "jobtracker"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "jobtracker"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "rawQueryText": "SELECT datetime(started_at) AS \"Started (UTC)\", source AS Source, seen AS Seen, inserted AS \"New\", COALESCE(error, '') AS Error\nFROM scrape_runs ORDER BY id DESC LIMIT 20",
+          "queryText": "SELECT datetime(started_at) AS \"Started (UTC)\", source AS Source, seen AS Seen, inserted AS \"New\", COALESCE(error, '') AS Error\nFROM scrape_runs ORDER BY id DESC LIMIT 20",
+          "timeColumns": [
+            "time"
+          ]
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  }
+}

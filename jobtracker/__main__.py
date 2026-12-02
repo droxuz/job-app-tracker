@@ -1,0 +1,128 @@
+"""Command line: python -m jobtracker <command>
+
+  discover        Find up to max_jobs_per_day new LinkedIn postings (last 7 days)
+  gmail-sync      Read application emails from Gmail and update statuses
+  import-emails   Same as gmail-sync, from a JSON file of messages
+  daily           discover + gmail-sync (what the scheduler runs)
+  web             Start the web app
+  export          Write an Excel workbook (or CSV with --csv)
+  linkedin-login  Sign in once in a visible browser and save the session (optional)
+  apply           Auto-apply hook (not implemented; prints what would happen)
+  init-db         Create the database
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+
+from . import db
+from .config import load
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="jobtracker", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", help="path to config.toml")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("discover")
+    d.add_argument("--limit", type=int, help="override today's cap (still counts jobs already saved today)")
+    d.add_argument("--headed", action="store_true", help="show the browser")
+
+    g = sub.add_parser("gmail-sync")
+    g.add_argument("--full", action="store_true", help="re-scan initial_lookback instead of the incremental window")
+
+    i = sub.add_parser("import-emails")
+    i.add_argument("file", help="JSON list of {id, from, subject, date, body|snippet}")
+
+    sub.add_parser("daily")
+    w = sub.add_parser("web")
+    w.add_argument("--host")
+    w.add_argument("--port", type=int)
+
+    e = sub.add_parser("export")
+    e.add_argument("-o", "--output", default="job-tracker.xlsx")
+    e.add_argument("--csv", choices=["applications", "jobs", "events"])
+
+    sub.add_parser("linkedin-login")
+    a = sub.add_parser("apply")
+    a.add_argument("--job-id", type=int, required=True)
+    a.add_argument("--submit", action="store_true")
+    sub.add_parser("init-db")
+
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
+    cfg = load(args.config)
+
+    if args.cmd == "init-db":
+        db.connect(cfg.database).close()
+        print(f"Database ready at {cfg.database}")
+    elif args.cmd == "discover":
+        from . import discovery
+
+        if args.headed:
+            cfg.discovery["headless"] = False
+        print(json.dumps(discovery.run(cfg, limit=args.limit), indent=2))
+    elif args.cmd == "gmail-sync":
+        from .gmail.sync import sync_gmail
+
+        print(json.dumps(sync_gmail(cfg, full=args.full), indent=2))
+    elif args.cmd == "import-emails":
+        from .gmail.sync import import_messages
+
+        with open(args.file, encoding="utf-8") as f:
+            msgs = json.load(f)
+        with db.session(cfg.database) as conn:
+            print(json.dumps(import_messages(conn, msgs), indent=2))
+    elif args.cmd == "daily":
+        from . import discovery
+        from .gmail.sync import sync_gmail
+
+        rc = 0
+        for name, fn in (("discover", lambda: discovery.run(cfg)), ("gmail-sync", lambda: sync_gmail(cfg))):
+            try:
+                print(name, json.dumps(fn()))
+            except SystemExit as ex:  # missing config for one half shouldn't stop the other
+                logging.error("%s skipped: %s", name, ex)
+                rc = 1
+            except Exception:  # noqa: BLE001
+                logging.exception("%s failed", name)
+                rc = 1
+        return rc
+    elif args.cmd == "web":
+        from .web.app import create_app
+
+        app = create_app(cfg)
+        app.run(host=args.host or cfg.web.get("host", "127.0.0.1"), port=args.port or cfg.web.get("port", 8000))
+    elif args.cmd == "export":
+        from . import export
+
+        with db.session(cfg.database) as conn:
+            if args.csv:
+                out = args.output if args.output.endswith(".csv") else f"{args.csv}.csv"
+                with open(out, "w", newline="", encoding="utf-8") as f:
+                    f.write(export.to_csv(conn, args.csv))
+            else:
+                out = args.output
+                export.to_xlsx(conn, out)
+        print(f"Wrote {out}")
+    elif args.cmd == "linkedin-login":
+        from .scrapers.linkedin import interactive_login
+
+        path = cfg.discovery.get("storage_state") or "secrets/linkedin_state.json"
+        interactive_login(str(cfg.path(path)), cfg.discovery.get("browser_executable") or None)
+        print('Set discovery.storage_state = "%s" in config.toml to use it.' % path)
+    elif args.cmd == "apply":
+        from .apply import apply_to_job
+
+        with db.session(cfg.database) as conn:
+            r = apply_to_job(conn, args.job_id, profile={}, submit=args.submit)
+        print(r)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

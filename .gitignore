@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+config.toml
+data/*.db*
+data/*.xlsx
+secrets/*
+!secrets/.gitkeep
+*.xlsx
+.pytest_cache/

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="kpis">
+  <div class="kpi"><span>Tracked</span><b>{{ total }}</b></div>
+  <div class="kpi"><span>Applied</span><b>{{ applied }}</b></div>
+  <div class="kpi"><span>Heard back</span><b>{{ heard }}</b><small>{{ ((heard / applied * 100) | round | int) if applied else 0 }}% response</small></div>
+  <div class="kpi"><span>Interviews</span><b>{{ counts.get('interview', 0) }}</b></div>
+  <div class="kpi"><span>Offers</span><b>{{ counts.get('offer', 0) }}</b></div>
+</section>
+
+<div class="bar">
+  <div class="chips">
+    <a href="{{ url_for('applications', q=q) }}" class="chip {{ 'on' if not status }}">All {{ total }}</a>
+    {% for s in statuses if counts.get(s) %}
+    <a href="{{ url_for('applications', status=s, q=q) }}" class="chip st-{{ s }} {{ 'on' if status == s }}">{{ s|capitalize }} {{ counts[s] }}</a>
+    {% endfor %}
+  </div>
+  <form class="search" method="get">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <input name="q" value="{{ q }}" placeholder="Search company, role, notes">
+  </form>
+</div>
+
+<details class="card add">
+  <summary>Add an application</summary>
+  <form method="post" action="{{ url_for('create_application') }}" class="grid">
+    <label>Company<input name="company" required></label>
+    <label>Role<input name="title"></label>
+    <label>Location<input name="location"></label>
+    <label>Link<input name="url" type="url"></label>
+    <label>Status<select name="status">{% for s in statuses %}<option {{ 'selected' if s=='applied' }}>{{ s }}</option>{% endfor %}</select></label>
+    <label>Applied on<input name="applied_at" type="date"></label>
+    <label class="wide">Notes<input name="notes"></label>
+    <button>Add</button>
+  </form>
+</details>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Company</th><th>Role</th><th>Type</th><th>Location</th><th>Status</th><th>Applied</th><th>Last update</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="{{ url_for('application_detail', app_id=r.id) }}"><b>{{ r.company }}</b></a></td>
+      <td>{{ r.title or '' }}</td>
+      <td>{% if r.is_internship or r.title|internish %}<span class="tag">Intern</span>{% elif r.employment_type %}<span class="tag muted">{{ r.employment_type }}</span>{% endif %}</td>
+      <td class="muted">{{ r.location or '' }}</td>
+      <td>
+        <form method="post" action="{{ url_for('update_application', app_id=r.id) }}" class="inline">
+          <input type="hidden" name="company" value="{{ r.company }}"><input type="hidden" name="title" value="{{ r.title or '' }}">
+          <input type="hidden" name="location" value="{{ r.location or '' }}"><input type="hidden" name="url" value="{{ r.url or '' }}">
+          <input type="hidden" name="notes" value="{{ r.notes or '' }}">
+          <select name="status" class="pill st-{{ r.status }}" onchange="this.form.submit()">
+            {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == r.status }}>{{ s|capitalize }}</option>{% endfor %}
+          </select>
+        </form>
+      </td>
+      <td class="muted nowrap">{{ r.applied_at|day }}</td>
+      <td class="muted nowrap" title="{{ r.last_update_at }}">{{ r.last_update_at|ago }}</td>
+      <td class="muted small">{{ 'Gmail' if r.origin == 'gmail' else ('LinkedIn' if r.origin == 'discovered' else '') }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="empty">No applications yet. Add one above, track a discovered job, or run <code>python -m jobtracker gmail-sync</code>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="foot muted">Gmail last synced: {{ last_sync|ago or 'never' }} · <a href="{{ url_for('export_csv', what='applications') }}">CSV</a></p>
+{% endblock %}

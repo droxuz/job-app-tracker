@@ -1,0 +1,24 @@
+import os
+
+from .base import JobPosting, JobSource, SourceBlocked, is_internship
+
+__all__ = ["JobPosting", "JobSource", "SourceBlocked", "is_internship", "make_source"]
+
+
+def make_source(name: str, discovery_cfg: dict, base_path=None):
+    if name == "linkedin":
+        from .linkedin import LinkedInSource
+
+        state = discovery_cfg.get("storage_state") or None
+        if state and base_path is not None:
+            from pathlib import Path
+
+            p = Path(state)
+            state = str(p if p.is_absolute() else Path(base_path) / p)
+        return LinkedInSource(
+            headless=discovery_cfg.get("headless", True),
+            delay_seconds=discovery_cfg.get("delay_seconds", [4, 9]),
+            storage_state=state,
+            browser_executable=discovery_cfg.get("browser_executable") or os.environ.get("PLAYWRIGHT_CHROMIUM") or None,
+        )
+    raise ValueError(f"unknown source {name!r}")

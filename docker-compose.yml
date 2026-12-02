@@ -1,0 +1,21 @@
+# Grafana over the tracker's SQLite file. Start with:  docker compose up -d
+# then open http://localhost:3000 (admin / admin on first login).
+services:
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    user: "0"                                 # lets Grafana open the SQLite WAL files in ./data on any OS
+    ports:
+      - "3000:3000"
+    environment:
+      GF_INSTALL_PLUGINS: frser-sqlite-datasource
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # local-only viewing without login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/job-tracker.json
+    volumes:
+      - ./data:/data                           # jobtracker.db lives here
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - grafana-storage:/var/lib/grafana
+    restart: unless-stopped
+volumes:
+  grafana-storage:

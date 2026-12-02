@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ a.company }} · Job Tracker{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('applications') }}">← All applications</a></p>
+<div class="detail">
+  <div class="card">
+    <h1>{{ a.title or 'Untitled role' }} <span class="muted">at</span> {{ a.company }}</h1>
+    <p><span class="pill st-{{ a.status }}">{{ a.status|capitalize }}</span>
+       {% if a.applied_at %}<span class="muted">Applied {{ a.applied_at|day }}</span>{% endif %}</p>
+    {% if job %}
+    <dl class="facts">
+      <dt>Type</dt><dd>{{ job.employment_type or ('Internship' if job.is_internship else '—') }}</dd>
+      <dt>Location</dt><dd>{{ job.location or '—' }}</dd>
+      <dt>Posted</dt><dd>{{ job.posted_at|day or '—' }}</dd>
+      <dt>Hiring manager</dt><dd>{% if job.hiring_manager %}{% if job.hiring_manager_url %}<a href="{{ job.hiring_manager_url }}" target="_blank" rel="noopener">{{ job.hiring_manager }}</a>{% else %}{{ job.hiring_manager }}{% endif %}{% if job.hiring_manager_title %} <span class="muted">· {{ job.hiring_manager_title }}</span>{% endif %}{% else %}Not shown{% endif %}</dd>
+      <dt>Posting</dt><dd><a href="{{ job.url }}" target="_blank" rel="noopener">{{ job.source|capitalize }}</a></dd>
+    </dl>
+    {% endif %}
+    <form method="post" action="{{ url_for('update_application', app_id=a.id) }}" class="grid">
+      <label>Company<input name="company" value="{{ a.company }}"></label>
+      <label>Role<input name="title" value="{{ a.title or '' }}"></label>
+      <label>Location<input name="location" value="{{ a.location or '' }}"></label>
+      <label>Link<input name="url" value="{{ a.url or '' }}"></label>
+      <label>Status<select name="status">{% for s in statuses %}<option {{ 'selected' if s == a.status }}>{{ s }}</option>{% endfor %}</select></label>
+      <label class="wide">Notes<textarea name="notes" rows="3">{{ a.notes or '' }}</textarea></label>
+      <button>Save</button>
+    </form>
+    <form method="post" action="{{ url_for('delete_application', app_id=a.id) }}" onsubmit="return confirm('Delete this application?')">
+      <button class="danger">Delete</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>History</h2>
+    <ol class="timeline">
+      {% for e in events %}
+      <li><span class="pill st-{{ e.status }}">{{ e.status|capitalize }}</span>
+        <span class="muted">{{ e.occurred_at|day }} · {{ e.source }}</span>
+        {% if e.email_subject %}<div class="small">✉ {{ e.email_subject }}</div>{% endif %}
+        {% if e.snippet %}<div class="small muted">{{ e.snippet[:200] }}</div>{% endif %}
+      </li>
+      {% else %}<li class="muted">No status changes yet.</li>{% endfor %}
+    </ol>
+  </div>
+</div>
+{% if job and job.description %}
+<details class="card"><summary>Job description</summary><pre class="desc">{{ job.description }}</pre></details>
+{% endif %}
+{% endblock %}

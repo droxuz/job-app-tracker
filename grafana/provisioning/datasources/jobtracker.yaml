@@ -1,0 +1,10 @@
+apiVersion: 1
+datasources:
+  - name: JobTracker
+    type: frser-sqlite-datasource
+    uid: jobtracker
+    access: proxy
+    isDefault: true
+    editable: true
+    jsonData:
+      path: /data/jobtracker.db

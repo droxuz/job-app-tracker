@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Discovered jobs · Job Tracker{% endblock %}
+{% block body %}
+<div class="bar">
+  <div class="chips">
+    <a class="chip {{ 'on' if not kind }}" href="{{ url_for('jobs', days=days) }}">All</a>
+    <a class="chip {{ 'on' if kind=='intern' }}" href="{{ url_for('jobs', kind='intern', days=days) }}">Internships</a>
+    <a class="chip {{ 'on' if kind=='fulltime' }}" href="{{ url_for('jobs', kind='fulltime', days=days) }}">Full-time / other</a>
+  </div>
+  <div class="chips">
+    {% for d in (7, 30, 365) %}<a class="chip {{ 'on' if days==d }}" href="{{ url_for('jobs', kind=kind, days=d) }}">Found in last {{ d }}d</a>{% endfor %}
+  </div>
+</div>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Role</th><th>Company</th><th>Type</th><th>Location</th><th>Hiring manager</th><th>Posted</th><th>Found</th><th></th></tr></thead>
+  <tbody>
+  {% for j in rows %}
+  <tr>
+    <td><a href="{{ j.url }}" target="_blank" rel="noopener"><b>{{ j.title }}</b></a></td>
+    <td>{{ j.company }}</td>
+    <td>{% if j.is_internship %}<span class="tag">Intern</span>{% else %}<span class="tag muted">{{ j.employment_type or 'Full-time?' }}</span>{% endif %}</td>
+    <td class="muted">{{ j.location or '' }}</td>
+    <td>{% if j.hiring_manager %}{% if j.hiring_manager_url %}<a href="{{ j.hiring_manager_url }}" target="_blank" rel="noopener">{{ j.hiring_manager }}</a>{% else %}{{ j.hiring_manager }}{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td class="muted">{{ j.posted_at|ago }}</td>
+    <td class="muted">{{ j.discovered_at|day }}</td>
+    <td class="actions">
+      {% if j.app_id %}
+        <a href="{{ url_for('application_detail', app_id=j.app_id) }}" class="pill st-{{ j.app_status }}">{{ j.app_status|capitalize }}</a>
+      {% else %}
+        <form method="post" action="{{ url_for('track_job', job_id=j.id) }}" class="inline"><button class="ghost" name="status" value="saved">Save</button><button name="status" value="applied">Applied</button></form>
+      {% endif %}
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" class="empty">No jobs found in this window. Run <code>python -m jobtracker discover</code>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if runs %}
+<h2>Recent scraper runs</h2>
+<ul class="runs">
+{% for r in runs %}<li><span class="muted">{{ r.started_at|ago }}</span> · {{ r.inserted }} new of {{ r.seen }} seen{% if r.error %} · <span class="err">{{ r.error }}</span>{% endif %}</li>{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

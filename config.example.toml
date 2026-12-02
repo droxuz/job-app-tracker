@@ -1,0 +1,44 @@
+# Copy to config.toml and edit. Paths are relative to this file.
+
+database = "data/jobtracker.db"
+timezone = "America/Toronto"   # used for the "per day" cap
+
+[discovery]
+# Hard daily cap across all searches. The scraper stops once this many new jobs
+# have been saved today (local time). Keep it small: LinkedIn rate-limits bots.
+max_jobs_per_day = 10
+min_jobs_per_day = 5          # informational; the run logs a warning if it finds fewer
+max_age_days = 7              # only keep postings from the last week
+headless = true
+# Seconds to wait between page loads (randomised in this range).
+delay_seconds = [4, 9]
+# Optional: a Playwright storage-state file from `python -m jobtracker linkedin-login`.
+# Logged-in pages show "Meet the hiring team" more often, but scraping while
+# signed in puts your own LinkedIn account at risk. Leave empty to browse as a guest.
+storage_state = ""
+
+[[discovery.searches]]
+keywords = "software engineer intern"
+location = "Toronto, Ontario, Canada"
+
+[[discovery.searches]]
+keywords = "software engineer"
+location = "Toronto, Ontario, Canada"
+# Optional LinkedIn filters: experience = ["1","2"] (1 internship, 2 entry, 3 associate ...)
+# job_type = ["I","F"] (I internship, F full-time, C contract, P part-time)
+# remote = ["1","2","3"] (1 on-site, 2 remote, 3 hybrid)
+
+[gmail]
+# OAuth client file from Google Cloud Console (Desktop app). See README.
+credentials_file = "secrets/gmail_credentials.json"
+token_file = "secrets/gmail_token.json"
+# Gmail search used to find application emails. newer_than keeps each sync cheap;
+# the first run uses initial_lookback instead.
+query = '(subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions'
+initial_lookback = "180d"
+incremental_lookback = "14d"
+max_messages = 500
+
+[web]
+host = "127.0.0.1"
+port = 8000

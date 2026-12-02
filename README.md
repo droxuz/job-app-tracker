@@ -1,2 +1,124 @@
-# job-app-tracker
-Job tracker tool that will fetch job postings from linkedin with date, position, location, hiring managerr. Track applications through grafana and a web application based off a database. Claude agent will handle fetching emails to ensure that applications are filled and keep track of status on application.
+# Job Tracker
+
+A personal job search pipeline:
+
+1. **Discover**: each morning a Playwright scraper pulls 5 to 10 new LinkedIn postings from the last 7 days for your saved searches. For each one it records the title, company, location, posted date, internship vs full-time, and the hiring manager when LinkedIn shows one.
+2. **Track**: a Gmail sync reads application emails (confirmations, assessments, interviews, offers, rejections) and moves each application's status forward on its own.
+3. **See**: a small web app to browse, edit and export applications (Excel/CSV), and a Grafana dashboard for the numbers.
+4. **Apply (later)**: `jobtracker/apply/` holds the hook for auto-apply. Nothing gets submitted today.
+
+Everything is stored in one SQLite file, `data/jobtracker.db`.
+
+```
+LinkedIn ──Playwright──► jobs ─┐
+                               ├─► SQLite ──► web app (Flask, :8000)
+Gmail ──classifier──► status ──┘          └─► Grafana (:3000)
+```
+
+## Why SQLite
+
+This is a single-user tracker. SQLite gives you the whole database as one file you can back up or copy, with no server to run. The web app reads it, and Grafana reads it through the `frser-sqlite-datasource` plugin. Every query is plain SQL, so moving to Postgres later is mostly a matter of changing the connection.
+
+## Setup (Windows, PowerShell)
+
+```powershell
+git clone <this repo> job-tracker; cd job-tracker
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+playwright install chromium
+copy config.example.toml config.toml      # then edit the searches
+python -m jobtracker init-db
+```
+
+macOS/Linux are the same, with `python3 -m venv .venv` and `source .venv/bin/activate`.
+
+### 1. Job discovery (LinkedIn)
+
+Edit `[[discovery.searches]]` in `config.toml` (keywords, location, and optional LinkedIn filters). Then run:
+
+```powershell
+python -m jobtracker discover            # add --headed to watch the browser
+```
+
+What it does:
+* It opens LinkedIn's public job search with `f_TPR=r604800` (posted in the past 7 days), sorted newest first, and drops anything older than `max_age_days` as a second check.
+* It saves at most `max_jobs_per_day` new jobs per local day (Toronto time by default), split across your searches. Running it again the same day only fills the remaining quota.
+* It opens each new posting to read the **employment type** and seniority. A posting counts as an internship when either of those says so, or when the title has intern/co-op/student in it (LinkedIn often labels co-ops as "Full-time").
+* It records **"Meet the hiring team"** when shown. LinkedIn often hides it from signed-out visitors, so expect this field to be blank for many postings.
+
+> **LinkedIn risk.** LinkedIn's User Agreement forbids scraping, and LinkedIn blocks bots. The scraper keeps volume low on purpose: about 10 to 15 page loads a day, 4 to 9 second random pauses, and no proxies or stealth tricks. If it hits a login wall or a security check it **stops for the day** and logs this in the *Scraper runs* table. It does not try to get around the block. `python -m jobtracker linkedin-login` lets you save a signed-in session, which shows hiring managers more often, but then the risk lands on your own account. Signed-out is the default.
+
+Other sources plug in through `jobtracker/scrapers/base.py` (`JobSource`). Write a class with `search()` and register it in `scrapers/__init__.py`.
+
+### 2. Gmail status sync
+
+You do this once. It gives the app **read-only** access to your Gmail:
+
+1. Go to <https://console.cloud.google.com/> and create a project. Under **APIs & Services** enable the **Gmail API**.
+2. Open **OAuth consent screen**. Choose External, add yourself as a test user, and add the scope `.../auth/gmail.readonly`.
+3. Open **Credentials**, then **Create credentials**, then **OAuth client ID**, then **Desktop app**. Download the JSON to `secrets/gmail_credentials.json`.
+4. Run `python -m jobtracker gmail-sync`. A browser opens for you to approve access. The token is saved to `secrets/gmail_token.json`, which git ignores.
+
+The first sync looks back 180 days. Later syncs look back 14 days. Each email is processed once, keyed by its Gmail message id.
+
+How statuses move:
+* `saved → applied → assessment → interview → offer / rejected / withdrawn / ghosted`
+* An email only moves an application **forward**. If a late "thanks for applying" arrives after an interview invite, it won't set the status back to applied. Edits you make in the web app always win.
+* Emails are matched to applications by company and role. One company can have several applications (for example Sun Life API Developer and Sun Life DevOps), and each one is tracked separately.
+* The rules live in `jobtracker/gmail/classify.py` as plain regexes, tuned on real Workday, iCIMS, Greenhouse, Ashby, Dayforce, SuccessFactors, Oracle, ADP and Indeed mail. LinkedIn "jobs picked for you" and "X is hiring" alerts are ignored. If an email gets classified wrong, add it to `tests/test_classify.py` and adjust the rule.
+
+You can also feed emails from another source with `python -m jobtracker import-emails messages.json`, where the file holds a list of `{id, from, subject, date, body}`.
+
+### 3. Run it every day
+
+```powershell
+.\scripts\register_task.ps1 -Time "09:00"     # Windows Task Scheduler
+```
+On macOS/Linux, use the cron line in `scripts/run_daily.sh`. Each run does `discover` and then `gmail-sync`, and logs to `data/daily.log`.
+
+### 4. Web app
+
+```powershell
+python -m jobtracker web          # http://127.0.0.1:8000
+```
+* **Applications**: totals, response rate, status filters, search, and a status dropdown on every row. You can add applications by hand.
+* **Application page**: details, notes, hiring manager, the job description, and a timeline of every status change with the email that caused it.
+* **Discovered jobs**: today's LinkedIn finds, with internship and full-time filters. *Save* or *Applied* turns a job into an application.
+* **Export Excel**: one workbook with Applications, Jobs and Status history sheets. CSV links are on each page, and `python -m jobtracker export` does the same from the command line.
+* JSON is at `/api/applications` and `/api/jobs`.
+
+### 5. Grafana
+
+Needs Docker Desktop.
+
+```powershell
+docker compose up -d              # http://localhost:3000  (anonymous viewing on; admin/admin to edit)
+```
+The datasource and the **Job Tracker** dashboard load automatically. Panels: tracked/applied/response rate/interviews/offers, applications per week, current status, a funnel, jobs discovered per day (intern vs full-time), internship share, locations, a filterable applications table, recent status changes, newest jobs, and scraper runs. To change panels, edit `grafana/build_dashboard.py` and run it again.
+
+### Auto-apply (later)
+
+`jobtracker/apply/__init__.py` defines an `Applier` protocol and `apply_to_job()`, which records an `applied` event when an applier reports a submission. `python -m jobtracker apply --job-id N` is wired up already. No applier is registered, and nothing is ever submitted without `--submit`.
+
+## Tests
+
+```bash
+pytest -q
+```
+Covers the LinkedIn extractors (run in a real Chromium against saved HTML), the daily cap, the email classifier, status progression, export, and the web routes.
+
+## Layout
+
+```
+jobtracker/
+  db.py               schema, matching, status rules
+  discovery.py        daily cap + 7-day window
+  scrapers/           JobSource protocol, LinkedIn (Playwright)
+  gmail/              classifier + Gmail API sync
+  web/                Flask app, templates, CSS
+  apply/              auto-apply hook
+  export.py           Excel / CSV
+grafana/              provisioning + dashboard (generated by build_dashboard.py)
+scripts/              daily runner + Windows Task Scheduler setup
+```
