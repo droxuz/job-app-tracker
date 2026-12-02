@@ -18,6 +18,12 @@ def start_of_local_day_utc(tz: str) -> str:
     return start.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def split_quota(total: int, n: int) -> list[int]:
+    """Divide `total` over `n` searches as evenly as possible: (10, 3) -> [4, 3, 3]."""
+    base, extra = divmod(total, n)
+    return [base + (1 if i < extra else 0) for i in range(n)]
+
+
 def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None, source=None) -> dict:
     d = cfg.discovery
     cap = int(limit or d.get("max_jobs_per_day", 10))
@@ -41,34 +47,41 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         known = lambda ext_id: conn.execute(  # noqa: E731
             "SELECT 1 FROM jobs WHERE source=? AND external_id=?", (source_name, ext_id)).fetchone() is not None
         error = None
-        try:
-            # Spread the quota across searches so one query doesn't eat the whole day.
-            per_search = max(1, -(-remaining // len(cfg.searches)))
-            for s in cfg.searches:
-                if summary["inserted"] >= remaining:
-                    break
-                want = min(per_search, remaining - summary["inserted"])
-                for job in src.search(s.keywords, s.location, max_age_days=max_age, limit=want, seen=known,
-                                      experience=s.experience, job_type=s.job_type, remote=s.remote):
-                    summary["seen"] += 1
-                    _, inserted = db.upsert_job(conn, job.to_row())
-                    if inserted:
-                        summary["inserted"] += 1
-                        log.info("+ %s | %s | %s | %s | intern=%s | HM=%s", job.title, job.company, job.location,
-                                 job.posted_at, job.is_internship, job.hiring_manager or "-")
-                    conn.commit()
-            # Second pass: if some searches came up short, let the others top up.
-            if summary["inserted"] < remaining:
-                for s in cfg.searches:
-                    left = remaining - summary["inserted"]
-                    if left <= 0:
+        def run_search(s, want: int) -> int:
+            got = 0
+            for job in src.search(s.keywords, s.location, max_age_days=max_age, limit=want, seen=known,
+                                  experience=s.experience, job_type=s.job_type, remote=s.remote):
+                summary["seen"] += 1
+                _, inserted = db.upsert_job(conn, job.to_row())
+                conn.commit()
+                if inserted:
+                    got += 1
+                    log.info("+ %s | %s | %s | %s | intern=%s | HM=%s", job.title, job.company, job.location,
+                             job.posted_at, job.is_internship, job.hiring_manager or "-")
+                    if got >= want:
                         break
-                    for job in src.search(s.keywords, s.location, max_age_days=max_age, limit=left, seen=known,
-                                          experience=s.experience, job_type=s.job_type, remote=s.remote):
-                        summary["seen"] += 1
-                        _, inserted = db.upsert_job(conn, job.to_row())
-                        summary["inserted"] += int(inserted)
-                        conn.commit()
+            return got
+
+        try:
+            # Split the day's quota evenly (10 over 3 searches -> 4, 3, 3). A search
+            # that returns fewer than it was asked for has run out of new postings;
+            # its shortfall is re-split over the searches that still have some,
+            # round after round, until the quota is met or every search is out.
+            active = list(range(len(cfg.searches)))
+            while active and summary["inserted"] < remaining:
+                shares = split_quota(remaining - summary["inserted"], len(active))
+                still_active = []
+                for i, want in zip(active, shares):
+                    if want == 0:
+                        still_active.append(i)
+                        continue
+                    got = run_search(cfg.searches[i], want)
+                    summary["inserted"] += got
+                    if got >= want:
+                        still_active.append(i)
+                    else:
+                        log.info("Search %r ran out of new postings (%d of %d).", cfg.searches[i].keywords, got, want)
+                active = still_active
         except SourceBlocked as e:
             error = str(e)
             summary["blocked"] = error
