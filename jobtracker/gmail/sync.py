@@ -97,8 +97,8 @@ def _service(cfg):
     from google_auth_oauthlib.flow import InstalledAppFlow
     from googleapiclient.discovery import build
 
-    token_path = cfg.path(cfg.gmail.get("token_file", "secrets/gmail_token.json"))
-    cred_path = cfg.path(cfg.gmail.get("credentials_file", "secrets/gmail_credentials.json"))
+    token_path = cfg.path(cfg.gmail["token_file"])
+    cred_path = cfg.path(cfg.gmail["credentials_file"])
     creds = None
     if token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
@@ -166,11 +166,11 @@ def sync_gmail(cfg, *, full: bool = False) -> dict:
     g = cfg.gmail
     with db.session(cfg.database) as conn:
         first = db.get_state(conn, "gmail_last_sync") is None
-        lookback = g.get("initial_lookback", "180d") if (first or full) else g.get("incremental_lookback", "14d")
-        query = f"({g.get('query', 'subject:application')}) newer_than:{lookback}"
+        lookback = g["initial_lookback"] if (first or full) else g["incremental_lookback"]
+        query = f"({g['query']}) newer_than:{lookback}"
         service = _service(cfg)
         log.info("Gmail query: %s", query)
-        msgs = fetch_messages(service, query, int(g.get("max_messages", 500)))
+        msgs = fetch_messages(service, query, int(g["max_messages"]))
         stats = import_messages(conn, msgs)
         db.set_state(conn, "gmail_last_sync", db.utcnow())
     return stats

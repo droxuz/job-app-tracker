@@ -96,7 +96,7 @@ def main(argv=None) -> int:
         from .web.app import create_app
 
         app = create_app(cfg)
-        app.run(host=args.host or cfg.web.get("host", "127.0.0.1"), port=args.port or cfg.web.get("port", 8000))
+        app.run(host=args.host or cfg.web["host"], port=args.port or cfg.web["port"])
     elif args.cmd == "export":
         from . import export
 

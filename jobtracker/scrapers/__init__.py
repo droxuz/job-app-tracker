@@ -9,16 +9,17 @@ def make_source(name: str, discovery_cfg: dict, base_path=None):
     if name == "linkedin":
         from .linkedin import LinkedInSource
 
-        state = discovery_cfg.get("storage_state") or None
+        state = discovery_cfg["storage_state"] or None
         if state and base_path is not None:
             from pathlib import Path
 
             p = Path(state)
             state = str(p if p.is_absolute() else Path(base_path) / p)
         return LinkedInSource(
-            headless=discovery_cfg.get("headless", True),
-            delay_seconds=discovery_cfg.get("delay_seconds", [4, 9]),
+            headless=discovery_cfg["headless"],
+            delay_seconds=discovery_cfg["delay_seconds"],
+            page_timeout_seconds=discovery_cfg["page_timeout_seconds"],
             storage_state=state,
-            browser_executable=discovery_cfg.get("browser_executable") or os.environ.get("PLAYWRIGHT_CHROMIUM") or None,
+            browser_executable=discovery_cfg["browser_executable"] or os.environ.get("PLAYWRIGHT_CHROMIUM") or None,
         )
     raise ValueError(f"unknown source {name!r}")

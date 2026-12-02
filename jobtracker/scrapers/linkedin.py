@@ -230,10 +230,13 @@ def _check_blocked(page, response=None) -> None:
 class LinkedInSource:
     name = "linkedin"
 
-    def __init__(self, *, headless: bool = True, delay_seconds=(4, 9), storage_state: str | None = None,
-                 browser_executable: str | None = None, max_page_loads: int | None = None):
+    def __init__(self, *, headless: bool, delay_seconds, page_timeout_seconds: float,
+                 storage_state: str | None = None, browser_executable: str | None = None,
+                 max_page_loads: int | None = None):
+        """All tuning comes from [discovery] in config.toml (defaults in config.DISCOVERY_DEFAULTS)."""
         self.headless = headless
         self.delay = tuple(delay_seconds)
+        self.timeout_ms = int(page_timeout_seconds * 1000)
         self.storage_state = storage_state or None
         self.browser_executable = browser_executable
         # Pages this source may still open in this run (search + job pages). None = no limit.
@@ -278,7 +281,7 @@ class LinkedInSource:
         if self.page_loads:
             self._pause()
         self.page_loads += 1
-        response = page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        response = page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
         _check_blocked(page, response)
 
     # ---- scraping ----
@@ -292,7 +295,8 @@ class LinkedInSource:
             log.info("LinkedIn search: %s", url)
             self._goto(page, url)
             try:
-                page.wait_for_selector("ul.jobs-search__results-list li, li[data-occludable-job-id], div.base-card", timeout=15000)
+                page.wait_for_selector("ul.jobs-search__results-list li, li[data-occludable-job-id], div.base-card",
+                                       timeout=self.timeout_ms // 3)
             except Exception:  # noqa: BLE001
                 log.warning("No result cards found for %r (layout change or empty search)", keywords)
                 return
@@ -325,7 +329,7 @@ class LinkedInSource:
         try:
             self._goto(page, url)
             try:
-                page.wait_for_selector(".top-card-layout__title, h1", timeout=10000)
+                page.wait_for_selector(".top-card-layout__title, h1", timeout=self.timeout_ms // 4)
             except Exception:  # noqa: BLE001
                 pass
             # Expand "show more" so the description is complete; ignore if absent.

@@ -102,6 +102,10 @@ The datasource and the **Job Tracker** dashboard load automatically. Panels: tra
 
 `jobtracker/apply/__init__.py` defines an `Applier` protocol and `apply_to_job()`, which records an `applied` event when an applier reports a submission. `python -m jobtracker apply --job-id N` is wired up already. No applier is registered, and nothing is ever submitted without `--submit`.
 
+## Configuration
+
+All settings live in `config.toml` (copy `config.example.toml`). Each section's defaults are defined once, in `jobtracker/config.py` (`DISCOVERY_DEFAULTS`, `GMAIL_DEFAULTS`, `WEB_DEFAULTS`). Anything you leave out of `config.toml` falls back to those defaults, and a misspelled key fails at startup with an error instead of being silently ignored. Environment variables only pick files: `JOBTRACKER_CONFIG` chooses which config file to load and `JOBTRACKER_DB` overrides the database path. Tuning values belong in the TOML.
+
 ## Tests
 
 ```bash

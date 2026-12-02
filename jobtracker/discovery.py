@@ -42,11 +42,11 @@ def _start_cooldown(conn, source_name: str, base_hours: float) -> datetime:
 
 def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None, source=None) -> dict:
     d = cfg.discovery
-    cap = int(limit or d.get("max_jobs_per_day", 10))
-    floor = int(d.get("min_jobs_per_day", 5))
-    max_age = int(d.get("max_age_days", 7))
-    page_budget = int(d.get("max_page_loads_per_day", 40))
-    cooldown_hours = float(d.get("cooldown_hours", 24))
+    cap = int(limit or d["max_jobs_per_day"])
+    floor = int(d["min_jobs_per_day"])
+    max_age = int(d["max_age_days"])
+    page_budget = int(d["max_page_loads_per_day"])
+    cooldown_hours = float(d["cooldown_hours"])
     summary = {"inserted": 0, "seen": 0, "remaining_before": 0, "blocked": None, "page_loads": 0}
 
     with db.session(cfg.database) as conn:
