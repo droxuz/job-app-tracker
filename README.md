@@ -2,7 +2,7 @@
 
 A personal job search pipeline:
 
-1. **Discover**: each morning a Playwright scraper pulls 5 to 10 new LinkedIn postings from the last 7 days for your saved searches. For each one it records the title, company, location, posted date, internship vs full-time, and the hiring manager when LinkedIn shows one.
+1. **Discover**: each morning a Playwright scraper pulls 5 to 10 new LinkedIn postings from the last 7 days for your saved searches. For each one it records the title, company, location, posted time, internship vs full-time, work mode (remote/hybrid/on-site), pay when stated, applicant count, whether it's Easy Apply, industry, and the hiring manager when LinkedIn shows one.
 2. **Track**: a Gmail sync reads application emails (confirmations, assessments, interviews, offers, rejections) and moves each application's status forward on its own.
 3. **See**: a small web app to browse, edit and export applications (Excel/CSV), and a Grafana dashboard for the numbers.
 4. **Apply (later)**: `jobtracker/apply/` holds the hook for auto-apply. Nothing gets submitted today.
@@ -45,9 +45,10 @@ What it does:
 * It opens LinkedIn's public job search with `f_TPR=r604800` (posted in the past 7 days), sorted newest first, and drops anything older than `max_age_days` as a second check.
 * It saves at most `max_jobs_per_day` new jobs per local day (Toronto time by default), split across your searches. Running it again the same day only fills the remaining quota.
 * It opens each new posting to read the **employment type** and seniority. A posting counts as an internship when either of those says so, or when the title has intern/co-op/student in it (LinkedIn often labels co-ops as "Full-time").
+* It also reads what LinkedIn shows signed-out visitors: applicant count ("Over 200 applicants"), Easy Apply vs apply on the company site, industry and job function, and badges like "Actively Hiring". Pay comes from LinkedIn's pay box when present, otherwise from a dollar range next to a pay word in the description. Work mode is a best guess from the location, title and description, because LinkedIn only shows it to signed-in users.
 * It records **"Meet the hiring team"** when shown. LinkedIn often hides it from signed-out visitors, so expect this field to be blank for many postings.
 
-> **LinkedIn risk.** LinkedIn's User Agreement forbids scraping, and LinkedIn blocks bots. The scraper keeps volume low on purpose: about 10 to 15 page loads a day, 4 to 9 second random pauses, and no proxies or stealth tricks. If it hits a login wall or a security check it **stops for the day** and logs this in the *Scraper runs* table. It does not try to get around the block. `python -m jobtracker linkedin-login` lets you save a signed-in session, which shows hiring managers more often, but then the risk lands on your own account. Signed-out is the default.
+> **LinkedIn risk.** LinkedIn's User Agreement forbids scraping, and LinkedIn blocks bots. The scraper keeps volume low on purpose: at most `max_page_loads_per_day` page loads (40 by default, shared by every run that day), 4 to 9 second random pauses before every page, and no proxies or stealth tricks. If it hits a login wall, a security check, or HTTP 429/999 it **stops** and leaves LinkedIn alone for `cooldown_hours` (24h, doubling each time it's blocked again, up to a week), and logs this in the *Scraper runs* table. It does not try to get around the block. `python -m jobtracker linkedin-login` lets you save a signed-in session, which shows hiring managers more often, but then the risk lands on your own account. Signed-out is the default.
 
 Other sources plug in through `jobtracker/scrapers/base.py` (`JobSource`). Write a class with `search()` and register it in `scrapers/__init__.py`.
 

@@ -172,6 +172,7 @@ def create_app(cfg: Config | None = None) -> Flask:
     def api_jobs():
         return jsonify([dict(r) for r in conn().execute(
             "SELECT id, source, title, company, location, employment_type, is_internship, hiring_manager, "
+            "workplace_type, salary, applicants, apply_type, industries, job_function, insights, company_url, "
             "posted_at, discovered_at, url FROM jobs ORDER BY discovered_at DESC")])
 
     return app

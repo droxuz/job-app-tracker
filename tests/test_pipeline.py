@@ -108,6 +108,73 @@ def test_stops_when_every_search_is_exhausted(tmp_path):
     assert len(src.calls) <= 6
 
 
+class BlockedSource:
+    name = "linkedin"
+
+    def __init__(self):
+        self.calls = 0
+        self.page_loads = 1
+
+    def search(self, *a, **kw):
+        self.calls += 1
+        raise discovery.SourceBlocked("LinkedIn answered HTTP 999 (rate limited).")
+        yield  # pragma: no cover
+
+    def close(self):
+        pass
+
+
+def test_block_starts_cooldown_and_backoff_doubles(tmp_path):
+    from datetime import datetime, timezone
+
+    c = cfg(tmp_path)
+    src = BlockedSource()
+    s = discovery.run(c, source=src)
+    assert "Paused until" in s["blocked"]
+    # The next run doesn't touch LinkedIn at all.
+    again = discovery.run(c, source=src)
+    assert src.calls == 1 and again["blocked"].startswith("Cooling down")
+    with db.session(c.database) as conn:
+        first = datetime.fromisoformat(db.get_state(conn, "cooldown_until:linkedin"))
+        assert 23 < (first - datetime.now(timezone.utc)).total_seconds() / 3600 <= 24
+        db.set_state(conn, "cooldown_until:linkedin", "2000-01-01T00:00:00+00:00")  # cooldown over
+    discovery.run(c, source=src)  # blocked again straight away
+    with db.session(c.database) as conn:
+        second = datetime.fromisoformat(db.get_state(conn, "cooldown_until:linkedin"))
+        assert 47 < (second - datetime.now(timezone.utc)).total_seconds() / 3600 <= 48
+        db.set_state(conn, "cooldown_until:linkedin", "2000-01-01T00:00:00+00:00")
+    # A clean run resets the backoff.
+    discovery.run(c, source=FakeSource())
+    with db.session(c.database) as conn:
+        assert db.get_state(conn, "block_streak:linkedin") == "0"
+
+
+class BudgetedSource(FakeSource):
+    """Charges one page load per job, like the real scraper's job pages."""
+
+    def __init__(self):
+        super().__init__()
+        self.max_page_loads = None
+        self.page_loads = 0
+
+    def search(self, keywords, location, **kw):
+        for job in super().search(keywords, location, **kw):
+            if self.page_loads >= self.max_page_loads:
+                raise discovery.PageBudgetExhausted("budget used")
+            self.page_loads += 1
+            yield job
+
+
+def test_daily_page_budget_is_shared_across_runs(tmp_path):
+    c = cfg(tmp_path)
+    c.discovery["max_page_loads_per_day"] = 6
+    s = discovery.run(c, source=BudgetedSource())
+    assert s["inserted"] == 6 and s["page_loads"] == 6 and s["blocked"] is None
+    # Budget spent: a second run the same day stops before opening anything.
+    src = BudgetedSource()
+    assert discovery.run(c, source=src)["inserted"] == 0 and src.page_loads == 0
+
+
 def test_status_progression(tmp_path):
     msgs = [
         {"id": "m1", "from": "Shopify Recruiting <no-reply@greenhouse.io>", "subject": "Thank you for applying to Shopify",

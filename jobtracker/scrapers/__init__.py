@@ -1,8 +1,8 @@
 import os
 
-from .base import JobPosting, JobSource, SourceBlocked, is_internship
+from .base import JobPosting, JobSource, PageBudgetExhausted, SourceBlocked, is_internship
 
-__all__ = ["JobPosting", "JobSource", "SourceBlocked", "is_internship", "make_source"]
+__all__ = ["JobPosting", "JobSource", "PageBudgetExhausted", "SourceBlocked", "is_internship", "make_source"]
 
 
 def make_source(name: str, discovery_cfg: dict, base_path=None):

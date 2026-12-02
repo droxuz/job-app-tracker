@@ -7,6 +7,13 @@ stops as soon as it sees a login wall or captcha instead of trying to get around
 it. Use at your own risk; if you sign in with storage_state, the risk is to your
 own LinkedIn account.
 
+Staying unblocked (signed out, an IP-level rate limit is the realistic risk):
+  * every page load goes through LinkedInSource._goto: a random wait, a daily
+    page budget (discovery.max_page_loads_per_day) and a block check;
+  * HTTP 429/999, a login wall or a captcha raises SourceBlocked, and discovery
+    then leaves LinkedIn alone for cooldown_hours, doubling on repeat blocks;
+  * jobs already in the database are skipped before their page is opened.
+
 Flow:
   1. Open the public search page with f_TPR=r{seconds} (posted within N days),
      sorted by most recent.
@@ -24,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterator
 from urllib.parse import urlencode
 
-from .base import JobPosting, SourceBlocked
+from .base import JobPosting, PageBudgetExhausted, SourceBlocked
 
 log = logging.getLogger(__name__)
 
@@ -49,14 +56,18 @@ EXTRACT_CARDS_JS = r"""
     if (!id && href) id = (href.match(/(?:view\/|-)(\d{6,})/) || [])[1];
     if (!id || seen.has(id)) continue; seen.add(id);
     const t = root.querySelector('time');
+    const co = root.querySelector('.base-search-card__subtitle a, h4 a[href*="/company/"]');
     out.push({
       id,
       url: href ? href.split('?')[0] : null,
       title: txt(root.querySelector('.base-search-card__title, .job-card-list__title, .job-card-list__title--link strong, h3')),
       company: txt(root.querySelector('.base-search-card__subtitle, .job-card-container__primary-description, .artdeco-entity-lockup__subtitle, h4')),
+      company_url: co && co.getAttribute('href') ? co.getAttribute('href').split('?')[0] : null,
       location: txt(root.querySelector('.job-search-card__location, .job-card-container__metadata-item, .artdeco-entity-lockup__caption')),
       posted: t ? (t.getAttribute('datetime') || null) : null,
       posted_text: txt(t),
+      // Badges such as "Actively Hiring" and "Be an early applicant".
+      insights: [...root.querySelectorAll('.job-posting-benefits__text, .job-card-container__footer-item')].map(txt).filter(Boolean),
     });
   }
   return out;
@@ -66,6 +77,8 @@ EXTRACT_CARDS_JS = r"""
 EXTRACT_DETAIL_JS = r"""
 () => {
   const txt = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
+  // querySelector('a, b') returns whichever comes first in the page; this tries them in order.
+  const pick = (...sels) => { for (const s of sels) { const el = document.querySelector(s); if (el) return el; } return null; };
   const criteria = {};
   for (const li of document.querySelectorAll('li.description__job-criteria-item')) {
     const k = txt(li.querySelector('h3, .description__job-criteria-subheader'));
@@ -85,14 +98,28 @@ EXTRACT_DETAIL_JS = r"""
   }
   const desc = document.querySelector('.show-more-less-html__markup, #job-details, .jobs-description__content, .description__text');
   const posted = document.querySelector('.posted-time-ago__text, .jobs-unified-top-card__posted-date, .tvm__text--positive');
+  const org = document.querySelector('a.topcard__org-name-link, .topcard__flavor a, .job-details-jobs-unified-top-card__company-name a');
+  // Primary apply button: "Easy Apply" stays on LinkedIn; "Apply" with the
+  // offsite icon goes to the company's own site.
+  const cta = document.querySelector('.top-card-layout__cta--primary, .jobs-apply-button');
+  let apply_type = null;
+  if (cta) {
+    if (/easy apply/i.test(cta.textContent)) apply_type = 'easy_apply';
+    else if (cta.querySelector('[data-svg-class-name*="offsite"], [class*="offsite"]') || /apply/i.test(cta.textContent)) apply_type = 'offsite';
+  }
   const body = document.body ? document.body.innerText.slice(0, 4000) : '';
   return {
     criteria, pills, hiring: hm,
     description: desc ? desc.innerText.trim().slice(0, 20000) : null,
     posted_text: txt(posted),
-    title: txt(document.querySelector('h1')),
-    company: txt(document.querySelector('a.topcard__org-name-link, .topcard__flavor a, .job-details-jobs-unified-top-card__company-name')),
+    // The search page's own <h1> is the results header, so prefer the top card title.
+    title: txt(pick('.top-card-layout__title', '.topcard__title', '.job-details-jobs-unified-top-card__job-title', 'h1')),
+    company: txt(org) || txt(document.querySelector('.job-details-jobs-unified-top-card__company-name')),
+    company_url: org && org.getAttribute('href') ? org.getAttribute('href').split('?')[0] : null,
     location: txt(document.querySelector('.topcard__flavor--bullet, .job-details-jobs-unified-top-card__primary-description-container .tvm__text')),
+    applicants_text: txt(document.querySelector('.num-applicants__caption, .num-applicants__figure')),
+    salary_text: txt(document.querySelector('.compensation__salary')),
+    apply_type,
     blocked: /security verification|let'?s do a quick security check|unusual activity|are you a robot|captcha/i.test(body),
   };
 }
@@ -120,6 +147,10 @@ def relative_to_datetime(text: str | None, now: datetime | None = None) -> datet
 
 
 def parse_posted(card_datetime: str | None, text: str | None, now: datetime | None = None) -> datetime | None:
+    # The card's <time datetime> is a date only. For recent posts the text
+    # ("10 minutes ago", "5 hours ago") is more precise, so use it then.
+    if text and re.search(r"\d+\s*(minute|min|hour|hr)s?\b|just now|moments? ago", text, re.I):
+        return relative_to_datetime(text, now)
     if card_datetime:
         try:
             d = datetime.fromisoformat(card_datetime)
@@ -145,21 +176,69 @@ def build_search_url(keywords: str, location: str, max_age_days: int, *, experie
     return SEARCH_URL + "?" + urlencode(params)
 
 
-def _check_blocked(page) -> None:
+def parse_applicants(text: str | None) -> int | None:
+    """'90 applicants' -> 90, 'Over 200 applicants' -> 200, 'Be among the first 25 applicants' -> 25."""
+    m = re.search(r"(\d[\d,]*)", text or "")
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+_PAY_UNIT = r"(?:\s*(?:/|per|an|a)\s*(?:hour|hr|year|yr|annum|annually|month))?"
+_PAY_NUM = r"\$\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?[kK])?" + _PAY_UNIT
+_PAY_RE = re.compile(_PAY_NUM + r"(?:\s*(?:-|–|—|to)\s*\$?\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?[kK])?" + _PAY_UNIT + r")?"
+                     r"(?:\s*(?:CAD|USD|CDN))?")
+_PAY_CUE = re.compile(r"salary|pay range|pay rate|base pay|compensation|hourly rate|wage|\$\s?\d[\d,.]*\s*(?:/|per)\s*(?:hour|hr)",
+                      re.I)
+
+
+def find_salary(salary_block: str | None, description: str | None) -> str | None:
+    """LinkedIn's own pay block if shown, else the first dollar range written near a pay word in the description."""
+    if salary_block:
+        return salary_block
+    text = description or ""
+    for cue in _PAY_CUE.finditer(text):
+        m = _PAY_RE.search(text, cue.start(), cue.start() + 200)
+        if m:
+            return re.sub(r"\s+", " ", m.group(0)).strip()
+    return None
+
+
+def guess_workplace(location: str | None, title: str | None, description: str | None) -> str | None:
+    """Best guess at Remote / Hybrid / On-site. LinkedIn only shows this to signed-in users, so read the text."""
+    head = f"{location or ''} {title or ''}"
+    for label, pat in (("Remote", r"\bremote\b"), ("Hybrid", r"\bhybrid\b"), ("On-site", r"\bon-?site\b")):
+        if re.search(pat, head, re.I):
+            return label
+    text = description or ""
+    if re.search(r"\bhybrid\b", text, re.I):
+        return "Hybrid"
+    if re.search(r"\b(fully remote|100% remote|remote[- ]first|remote (?:role|position|opportunity)|work from home)\b", text, re.I):
+        return "Remote"
+    if re.search(r"\b(on-?site|in[- ]office)\b", text, re.I):
+        return "On-site"
+    return None
+
+
+def _check_blocked(page, response=None) -> None:
     url = page.url
     if any(s in url for s in ("/authwall", "/checkpoint", "/uas/login", "/login")):
         raise SourceBlocked(f"LinkedIn redirected to a login/verification page ({url}). Stopping for today.")
+    # 429 is a rate limit; 999 is LinkedIn's own "request denied" for suspected bots.
+    if response is not None and response.status in (429, 999):
+        raise SourceBlocked(f"LinkedIn answered HTTP {response.status} (rate limited). Stopping for today.")
 
 
 class LinkedInSource:
     name = "linkedin"
 
     def __init__(self, *, headless: bool = True, delay_seconds=(4, 9), storage_state: str | None = None,
-                 browser_executable: str | None = None):
+                 browser_executable: str | None = None, max_page_loads: int | None = None):
         self.headless = headless
         self.delay = tuple(delay_seconds)
         self.storage_state = storage_state or None
         self.browser_executable = browser_executable
+        # Pages this source may still open in this run (search + job pages). None = no limit.
+        self.max_page_loads = max_page_loads
+        self.page_loads = 0
         self._pw = self._browser = self._ctx = None
 
     # ---- browser lifecycle ----
@@ -192,6 +271,16 @@ class LinkedInSource:
     def _pause(self):
         time.sleep(random.uniform(*self.delay))
 
+    def _goto(self, page, url: str) -> None:
+        """Every LinkedIn page load goes through here: budget check, random wait, block check."""
+        if self.max_page_loads is not None and self.page_loads >= self.max_page_loads:
+            raise PageBudgetExhausted(f"Used the page-load budget ({self.max_page_loads}) for today.")
+        if self.page_loads:
+            self._pause()
+        self.page_loads += 1
+        response = page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        _check_blocked(page, response)
+
     # ---- scraping ----
     def search(self, keywords: str, location: str, *, max_age_days: int = 7, limit: int = 10,
                seen: Callable[[str], bool] = lambda _id: False, experience=(), job_type=(), remote=(),
@@ -201,8 +290,7 @@ class LinkedInSource:
         try:
             url = build_search_url(keywords, location, max_age_days, experience=experience, job_type=job_type, remote=remote)
             log.info("LinkedIn search: %s", url)
-            page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            _check_blocked(page)
+            self._goto(page, url)
             try:
                 page.wait_for_selector("ul.jobs-search__results-list li, li[data-occludable-job-id], div.base-card", timeout=15000)
             except Exception:  # noqa: BLE001
@@ -220,7 +308,6 @@ class LinkedInSource:
                 posted = parse_posted(c.get("posted"), c.get("posted_text"))
                 if posted and posted < cutoff:
                     continue
-                self._pause()
                 job = self._detail(ctx, c, keywords)
                 if job is None:
                     continue
@@ -236,10 +323,9 @@ class LinkedInSource:
         page = ctx.new_page()
         url = VIEW_URL.format(id=card["id"])
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            _check_blocked(page)
+            self._goto(page, url)
             try:
-                page.wait_for_selector("h1", timeout=10000)
+                page.wait_for_selector(".top-card-layout__title, h1", timeout=10000)
             except Exception:  # noqa: BLE001
                 pass
             # Expand "show more" so the description is complete; ignore if absent.
@@ -267,21 +353,34 @@ def merge_card_and_detail(card: dict, d: dict, keywords: str | None = None, now:
     if detail_posted and (not posted or abs((detail_posted - posted).days) <= 1):
         posted = detail_posted
     hm = d.get("hiring") or {}
+    title = card.get("title") or d.get("title") or "(untitled)"
+    location = card.get("location") or d.get("location")
+    description = d.get("description")
+    workplace = next((p for p in pills if re.fullmatch(r"remote|hybrid|on-site", p.strip(), re.I)), None)
+    company_url = card.get("company_url") or d.get("company_url")
     return JobPosting(
         source="linkedin",
         external_id=str(card["id"]),
         url=VIEW_URL.format(id=card["id"]),
-        title=card.get("title") or d.get("title") or "(untitled)",
+        title=title,
         company=card.get("company") or d.get("company") or "(unknown)",
-        location=card.get("location") or d.get("location"),
+        location=location,
         posted_at=posted.replace(microsecond=0).isoformat() if posted else None,
         employment_type=emp,
         seniority=crit.get("seniority level"),
         hiring_manager=hm.get("name") or None,
         hiring_manager_title=hm.get("title") or None,
         hiring_manager_url=hm.get("url") or None,
-        description=d.get("description"),
+        description=description,
         search_keywords=keywords,
+        company_url=re.sub(r"^https?://[a-z]{2,3}\.linkedin\.com", "https://www.linkedin.com", company_url) if company_url else None,
+        workplace_type=workplace.strip().capitalize() if workplace else guess_workplace(location, title, description),
+        salary=find_salary(d.get("salary_text"), description),
+        applicants=parse_applicants(d.get("applicants_text")),
+        apply_type=d.get("apply_type"),
+        industries=crit.get("industries"),
+        job_function=crit.get("job function"),
+        insights="; ".join(card.get("insights") or []) or None,
     )
 
 

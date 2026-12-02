@@ -10,7 +10,10 @@
     {% if job %}
     <dl class="facts">
       <dt>Type</dt><dd>{{ job.employment_type or ('Internship' if job.is_internship else '—') }}</dd>
-      <dt>Location</dt><dd>{{ job.location or '—' }}</dd>
+      <dt>Location</dt><dd>{{ job.location or '—' }}{% if job.workplace_type %} · {{ job.workplace_type }}{% endif %}</dd>
+      <dt>Pay</dt><dd>{{ job.salary or 'Not listed' }}</dd>
+      <dt>Applicants</dt><dd>{{ job.applicants if job.applicants is not none else '—' }}{% if job.apply_type %} <span class="muted">· {{ 'Easy Apply' if job.apply_type == 'easy_apply' else "Apply on company site" }}</span>{% endif %}</dd>
+      <dt>Industry</dt><dd>{{ job.industries or '—' }}{% if job.job_function %} <span class="muted">· {{ job.job_function }}</span>{% endif %}</dd>
       <dt>Posted</dt><dd>{{ job.posted_at|day or '—' }}</dd>
       <dt>Hiring manager</dt><dd>{% if job.hiring_manager %}{% if job.hiring_manager_url %}<a href="{{ job.hiring_manager_url }}" target="_blank" rel="noopener">{{ job.hiring_manager }}</a>{% else %}{{ job.hiring_manager }}{% endif %}{% if job.hiring_manager_title %} <span class="muted">· {{ job.hiring_manager_title }}</span>{% endif %}{% else %}Not shown{% endif %}</dd>
       <dt>Posting</dt><dd><a href="{{ job.url }}" target="_blank" rel="noopener">{{ job.source|capitalize }}</a></dd>
