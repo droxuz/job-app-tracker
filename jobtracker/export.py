@@ -15,7 +15,9 @@ ORDER BY a.last_update_at DESC
 JOB_SQL = """
 SELECT id, source, title, company, location, employment_type,
        CASE WHEN is_internship THEN 'yes' ELSE '' END AS internship, seniority,
-       hiring_manager, hiring_manager_title, hiring_manager_url, posted_at, discovered_at, url, search_keywords
+       workplace_type, salary, applicants, apply_type, industries, job_function, insights,
+       hiring_manager, hiring_manager_title, hiring_manager_url, posted_at, discovered_at, url, company_url,
+       search_keywords
 FROM jobs ORDER BY discovered_at DESC
 """
 EVENT_SQL = """

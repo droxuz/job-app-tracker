@@ -13,14 +13,16 @@
 </div>
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Role</th><th>Company</th><th>Type</th><th>Location</th><th>Hiring manager</th><th>Posted</th><th>Found</th><th></th></tr></thead>
+  <thead><tr><th>Role</th><th>Company</th><th>Type</th><th>Location</th><th>Pay</th><th>Applicants</th><th>Hiring manager</th><th>Posted</th><th>Found</th><th></th></tr></thead>
   <tbody>
   {% for j in rows %}
   <tr>
-    <td><a href="{{ j.url }}" target="_blank" rel="noopener"><b>{{ j.title }}</b></a></td>
-    <td>{{ j.company }}</td>
-    <td>{% if j.is_internship %}<span class="tag">Intern</span>{% else %}<span class="tag muted">{{ j.employment_type or 'Full-time?' }}</span>{% endif %}</td>
+    <td><a href="{{ j.url }}" target="_blank" rel="noopener"><b>{{ j.title }}</b></a>{% if j.insights %}<div class="small muted">{{ j.insights }}</div>{% endif %}</td>
+    <td>{% if j.company_url %}<a href="{{ j.company_url }}" target="_blank" rel="noopener">{{ j.company }}</a>{% else %}{{ j.company }}{% endif %}</td>
+    <td>{% if j.is_internship %}<span class="tag">Intern</span>{% else %}<span class="tag muted">{{ j.employment_type or 'Full-time?' }}</span>{% endif %}{% if j.workplace_type %} <span class="tag muted">{{ j.workplace_type }}</span>{% endif %}</td>
     <td class="muted">{{ j.location or '' }}</td>
+    <td class="muted">{{ j.salary or '' }}</td>
+    <td class="muted">{{ j.applicants if j.applicants is not none else '' }}</td>
     <td>{% if j.hiring_manager %}{% if j.hiring_manager_url %}<a href="{{ j.hiring_manager_url }}" target="_blank" rel="noopener">{{ j.hiring_manager }}</a>{% else %}{{ j.hiring_manager }}{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
     <td class="muted">{{ j.posted_at|ago }}</td>
     <td class="muted">{{ j.discovered_at|day }}</td>
@@ -33,7 +35,7 @@
     </td>
   </tr>
   {% else %}
-  <tr><td colspan="8" class="empty">No jobs found in this window. Run <code>python -m jobtracker discover</code>.</td></tr>
+  <tr><td colspan="10" class="empty">No jobs found in this window. Run <code>python -m jobtracker discover</code>.</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -41,7 +43,7 @@
 {% if runs %}
 <h2>Recent scraper runs</h2>
 <ul class="runs">
-{% for r in runs %}<li><span class="muted">{{ r.started_at|ago }}</span> · {{ r.inserted }} new of {{ r.seen }} seen{% if r.error %} · <span class="err">{{ r.error }}</span>{% endif %}</li>{% endfor %}
+{% for r in runs %}<li><span class="muted">{{ r.started_at|ago }}</span> · {{ r.inserted }} new of {{ r.seen }} seen · {{ r.page_loads or 0 }} pages{% if r.error %} · <span class="err">{{ r.error }}</span>{% endif %}</li>{% endfor %}
 </ul>
 {% endif %}
 {% endblock %}

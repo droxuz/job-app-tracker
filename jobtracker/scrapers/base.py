@@ -16,6 +16,10 @@ class SourceBlocked(RuntimeError):
     """The site showed a login wall, captcha or rate-limit page. We stop rather than evade it."""
 
 
+class PageBudgetExhausted(RuntimeError):
+    """The run used up its page-load allowance for the day. Not an error: it just stops early."""
+
+
 @dataclass
 class JobPosting:
     source: str
@@ -32,6 +36,14 @@ class JobPosting:
     hiring_manager_url: str | None = None
     description: str | None = None
     search_keywords: str | None = None
+    company_url: str | None = None
+    workplace_type: str | None = None     # Remote | Hybrid | On-site (best guess)
+    salary: str | None = None
+    applicants: int | None = None
+    apply_type: str | None = None         # easy_apply | offsite
+    industries: str | None = None
+    job_function: str | None = None
+    insights: str | None = None
     extra: dict = field(default_factory=dict)
 
     @property

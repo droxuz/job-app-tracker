@@ -12,6 +12,12 @@ max_age_days = 7              # only keep postings from the last week
 headless = true
 # Seconds to wait between page loads (randomised in this range).
 delay_seconds = [4, 9]
+# Most LinkedIn pages (searches + job pages) to open per day, across all runs.
+# Each new job costs one page and each search one more, so 40 covers 10-20 jobs.
+max_page_loads_per_day = 40
+# After a login wall, captcha, HTTP 429 or 999, leave LinkedIn alone this long.
+# Each block in a row doubles it (24h, 48h, 96h ... up to a week).
+cooldown_hours = 24
 # Optional: a Playwright storage-state file from `python -m jobtracker linkedin-login`.
 # Logged-in pages show "Meet the hiring team" more often, but scraping while
 # signed in puts your own LinkedIn account at risk. Leave empty to browse as a guest.

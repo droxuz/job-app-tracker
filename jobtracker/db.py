@@ -48,6 +48,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     discovered_at    TEXT NOT NULL,
     search_keywords  TEXT,
     description      TEXT,
+    company_url      TEXT,
+    workplace_type   TEXT,                       -- Remote | Hybrid | On-site (best guess)
+    salary           TEXT,                       -- as written, e.g. "$26/hour-28/hour CAD"
+    applicants       INTEGER,                    -- "Over 200 applicants" -> 200
+    apply_type       TEXT,                       -- easy_apply | offsite
+    industries       TEXT,
+    job_function     TEXT,
+    insights         TEXT,                       -- card badges, e.g. "Actively Hiring; Be an early applicant"
     UNIQUE (source, external_id)
 );
 
@@ -86,6 +94,7 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
     finished_at  TEXT,
     seen         INTEGER DEFAULT 0,
     inserted     INTEGER DEFAULT 0,
+    page_loads   INTEGER DEFAULT 0,
     error        TEXT
 );
 
@@ -107,7 +116,26 @@ def connect(path: str | Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")  # lets Grafana read while we write
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+# Columns added after the first release. CREATE TABLE IF NOT EXISTS leaves an
+# existing table alone, so older databases get them here.
+_ADDED_COLUMNS = {
+    "jobs": ["company_url TEXT", "workplace_type TEXT", "salary TEXT", "applicants INTEGER", "apply_type TEXT",
+             "industries TEXT", "job_function TEXT", "insights TEXT"],
+    "scrape_runs": ["page_loads INTEGER DEFAULT 0"],
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, cols in _ADDED_COLUMNS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col in cols:
+            if col.split()[0] not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
+    conn.commit()
 
 
 @contextmanager
@@ -131,7 +159,8 @@ def upsert_job(conn: sqlite3.Connection, job: dict) -> tuple[int, bool]:
     cols = [
         "url", "title", "company", "location", "employment_type", "is_internship",
         "seniority", "hiring_manager", "hiring_manager_title", "hiring_manager_url",
-        "posted_at", "search_keywords", "description",
+        "posted_at", "search_keywords", "description", "company_url", "workplace_type", "salary",
+        "applicants", "apply_type", "industries", "job_function", "insights",
     ]
     if row:
         sets = ", ".join(f"{c}=COALESCE(?, {c})" for c in cols)
@@ -144,6 +173,12 @@ def upsert_job(conn: sqlite3.Connection, job: dict) -> tuple[int, bool]:
         + [job.get(c) for c in cols],
     )
     return cur.lastrowid, True
+
+
+def page_loads_since(conn: sqlite3.Connection, since_iso: str, source: str) -> int:
+    row = conn.execute("SELECT COALESCE(SUM(page_loads), 0) FROM scrape_runs WHERE source=? AND started_at >= ?",
+                       (source, since_iso)).fetchone()
+    return int(row[0])
 
 
 def jobs_discovered_since(conn: sqlite3.Connection, since_iso: str, source: str | None = None) -> int:
