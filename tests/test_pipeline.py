@@ -41,6 +41,73 @@ def test_daily_cap(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM jobs WHERE is_internship=1").fetchone()[0] == 4
 
 
+class LimitedSource:
+    """Each keyword has a fixed number of postings; records how many each search was asked for."""
+    name = "linkedin"
+
+    def __init__(self, available):
+        self.available = available
+        self.calls = []
+
+    def search(self, keywords, location, *, max_age_days, limit, seen, **kw):
+        self.calls.append((keywords, limit))
+        out = 0
+        for k in range(self.available[keywords]):
+            ext = f"{keywords}-{k}"
+            if out >= limit:
+                return
+            if seen(ext):
+                continue
+            out += 1
+            yield JobPosting("linkedin", ext, f"{keywords} {k}", f"Co{k}", location=location,
+                             posted_at=db.utcnow(), search_keywords=keywords)
+
+    def close(self):
+        pass
+
+
+def three_search_cfg(tmp_path, cap=10):
+    c = cfg(tmp_path, cap=cap)
+    c.searches = [Search("a", "Toronto"), Search("b", "Toronto"), Search("c", "Toronto")]
+    return c
+
+
+def per_keyword(c):
+    with db.session(c.database) as conn:
+        return dict(conn.execute("SELECT search_keywords, COUNT(*) FROM jobs GROUP BY search_keywords").fetchall())
+
+
+def test_split_quota():
+    assert discovery.split_quota(10, 3) == [4, 3, 3]
+    assert discovery.split_quota(10, 2) == [5, 5]
+    assert discovery.split_quota(2, 3) == [1, 1, 0]
+    assert all(sum(discovery.split_quota(t, n)) == t for t in range(0, 30) for n in range(1, 8))
+
+
+def test_even_split_fills_quota(tmp_path):
+    c = three_search_cfg(tmp_path)
+    src = LimitedSource({"a": 50, "b": 50, "c": 50})
+    assert discovery.run(c, source=src)["inserted"] == 10
+    assert per_keyword(c) == {"a": 4, "b": 3, "c": 3}
+    assert src.calls == [("a", 4), ("b", 3), ("c", 3)]
+
+
+def test_short_search_is_topped_up_by_others(tmp_path):
+    c = three_search_cfg(tmp_path)
+    src = LimitedSource({"a": 50, "b": 1, "c": 50})
+    assert discovery.run(c, source=src)["inserted"] == 10
+    assert per_keyword(c) == {"a": 5, "b": 1, "c": 4}
+    # b ran dry in round one and is not searched again.
+    assert [k for k, _ in src.calls].count("b") == 1
+
+
+def test_stops_when_every_search_is_exhausted(tmp_path):
+    c = three_search_cfg(tmp_path)
+    src = LimitedSource({"a": 2, "b": 1, "c": 3})
+    assert discovery.run(c, source=src)["inserted"] == 6
+    assert len(src.calls) <= 6
+
+
 def test_status_progression(tmp_path):
     msgs = [
         {"id": "m1", "from": "Shopify Recruiting <no-reply@greenhouse.io>", "subject": "Thank you for applying to Shopify",
