@@ -57,7 +57,7 @@ Other sources plug in through `jobtracker/scrapers/base.py` (`JobSource`). Write
 You do this once. It gives the app **read-only** access to your Gmail:
 
 1. Go to <https://console.cloud.google.com/> and create a project. Under **APIs & Services** enable the **Gmail API**.
-2. Open **OAuth consent screen**. Choose External, add yourself as a test user, and add the scope `.../auth/gmail.readonly`.
+2. Open **OAuth consent screen** (now called **Google Auth Platform**). Choose External and add your Gmail address under **Audience → Test users**. You can skip adding scopes: while the app is in Testing, the sync asks for read-only access itself when you sign in. If you'd rather add it, go to **Data access → Add or remove scopes** and paste the full URL `https://www.googleapis.com/auth/gmail.readonly` into **Manually add scopes**. A shortened `.../auth/gmail.readonly` is rejected as invalid, and the scope only shows up after the Gmail API is enabled (step 1).
 3. Open **Credentials**, then **Create credentials**, then **OAuth client ID**, then **Desktop app**. Download the JSON to `secrets/gmail_credentials.json`.
 4. Run `python -m jobtracker gmail-sync`. A browser opens for you to approve access. The token is saved to `secrets/gmail_token.json`, which git ignores.
 
@@ -101,6 +101,10 @@ The datasource and the **Job Tracker** dashboard load automatically. Panels: tra
 ### Auto-apply (later)
 
 `jobtracker/apply/__init__.py` defines an `Applier` protocol and `apply_to_job()`, which records an `applied` event when an applier reports a submission. `python -m jobtracker apply --job-id N` is wired up already. No applier is registered, and nothing is ever submitted without `--submit`.
+
+## Configuration
+
+All settings live in `config.toml` (copy `config.example.toml`). Each section's defaults are defined once, in `jobtracker/config.py` (`DISCOVERY_DEFAULTS`, `GMAIL_DEFAULTS`, `WEB_DEFAULTS`). Anything you leave out of `config.toml` falls back to those defaults, and a misspelled key fails at startup with an error instead of being silently ignored. Environment variables only pick files: `JOBTRACKER_CONFIG` chooses which config file to load and `JOBTRACKER_DB` overrides the database path. Tuning values belong in the TOML.
 
 ## Tests
 

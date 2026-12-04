@@ -7,6 +7,43 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# The one place discovery defaults live. config.toml overrides any of these;
+# nothing else in the code carries its own fallback value.
+DISCOVERY_DEFAULTS = {
+    "max_jobs_per_day": 10,
+    "min_jobs_per_day": 5,
+    "max_age_days": 7,
+    "headless": True,
+    "delay_seconds": [4, 9],       # random pause between page loads, in seconds
+    "page_timeout_seconds": 45,    # how long to wait for a LinkedIn page to load
+    "max_page_loads_per_day": 40,  # LinkedIn pages (searches + job pages) per day, across runs
+    "cooldown_hours": 24,          # back off this long after a block, doubling on repeat blocks
+    "storage_state": "",
+    "browser_executable": "",
+}
+
+GMAIL_DEFAULTS = {
+    "credentials_file": "secrets/gmail_credentials.json",
+    "token_file": "secrets/gmail_token.json",
+    "query": '(subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions',
+    "initial_lookback": "180d",
+    "incremental_lookback": "14d",
+    "max_messages": 500,
+    # Gmail limits API cost per user per minute. Each message fetch is paced to stay
+    # under it, and rate-limit errors are retried with exponential backoff.
+    "requests_per_second": 4,
+    "max_retries": 8,
+}
+
+WEB_DEFAULTS = {"host": "127.0.0.1", "port": 8000}
+
+
+def _merge(section: str, given: dict, defaults: dict, source: str) -> dict:
+    unknown = set(given) - set(defaults)
+    if unknown:
+        raise ValueError(f"Unknown [{section}] setting(s) in {source}: {', '.join(sorted(unknown))}")
+    return {**defaults, **given}
+
 
 @dataclass
 class Search:
@@ -39,15 +76,19 @@ def load(path: str | os.PathLike | None = None) -> Config:
     with open(path, "rb") as f:
         raw = tomllib.load(f)
     base = path.resolve().parent
-    disc = raw.get("discovery", {})
+    disc = dict(raw.get("discovery", {}))
     searches = [Search(**s) for s in disc.pop("searches", [])]
+    disc = _merge("discovery", disc, DISCOVERY_DEFAULTS, path.name)
+    lo, hi = (float(x) for x in disc["delay_seconds"])
+    if not 0 <= lo <= hi:
+        raise ValueError("discovery.delay_seconds must be [min, max] with 0 <= min <= max")
     db = Path(os.environ.get("JOBTRACKER_DB") or raw.get("database", "data/jobtracker.db"))
     return Config(
         base=base,
         database=db if db.is_absolute() else base / db,
         discovery=disc,
         searches=searches,
-        gmail=raw.get("gmail", {}),
-        web=raw.get("web", {}),
+        gmail=_merge("gmail", raw.get("gmail", {}), GMAIL_DEFAULTS, path.name),
+        web=_merge("web", raw.get("web", {}), WEB_DEFAULTS, path.name),
         timezone=raw.get("timezone", "America/Toronto"),
     )

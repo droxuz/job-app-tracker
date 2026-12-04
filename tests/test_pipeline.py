@@ -1,15 +1,16 @@
 import json
 
 from jobtracker import db, discovery, export
-from jobtracker.config import Config, Search
+from jobtracker.config import DISCOVERY_DEFAULTS, GMAIL_DEFAULTS, WEB_DEFAULTS, Config, Search
 from jobtracker.gmail.sync import import_messages
 from jobtracker.scrapers.base import JobPosting
 
 
 def cfg(tmp_path, cap=10):
     return Config(base=tmp_path, database=tmp_path / "t.db",
-                  discovery={"max_jobs_per_day": cap, "min_jobs_per_day": 5, "max_age_days": 7},
-                  searches=[Search("swe intern", "Toronto"), Search("swe", "Toronto")], gmail={}, web={})
+                  discovery={**DISCOVERY_DEFAULTS, "max_jobs_per_day": cap},
+                  searches=[Search("swe intern", "Toronto"), Search("swe", "Toronto")],
+                  gmail=dict(GMAIL_DEFAULTS), web=dict(WEB_DEFAULTS))
 
 
 class FakeSource:
@@ -217,3 +218,21 @@ def test_web_smoke(tmp_path):
     assert {a["company"] for a in apps} >= {"Acme", "Co1"}
     assert client.get("/applications/1").status_code == 200
     assert client.get("/export.xlsx").status_code == 200
+
+
+def test_config_values_reach_scraper(tmp_path):
+    import pytest
+
+    from jobtracker.config import load
+    from jobtracker.scrapers import make_source
+
+    p = tmp_path / "config.toml"
+    p.write_text('[discovery]\ndelay_seconds = [1, 2]\npage_timeout_seconds = 20\nmax_jobs_per_day = 6\n'
+                 '[[discovery.searches]]\nkeywords = "x"\n')
+    c = load(p)
+    src = make_source("linkedin", c.discovery, c.base)
+    assert src.delay == (1, 2) and src.timeout_ms == 20000
+    assert c.discovery["max_jobs_per_day"] == 6 and c.discovery["max_age_days"] == 7  # unset -> default
+    p.write_text('[discovery]\ndelay_secs = [1, 2]\n')                                  # typo is caught
+    with pytest.raises(ValueError, match="delay_secs"):
+        load(p)
