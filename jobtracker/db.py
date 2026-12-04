@@ -98,6 +98,14 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
     error        TEXT
 );
 
+-- Every Gmail message the sync has looked at, including ones that weren't job mail,
+-- so re-runs (and runs resumed after a rate-limit error) don't fetch them again.
+CREATE TABLE IF NOT EXISTS processed_emails (
+    email_id     TEXT PRIMARY KEY,
+    processed_at TEXT NOT NULL,
+    outcome      TEXT NOT NULL            -- status it produced, or 'skipped'
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT

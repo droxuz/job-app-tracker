@@ -29,6 +29,10 @@ GMAIL_DEFAULTS = {
     "initial_lookback": "180d",
     "incremental_lookback": "14d",
     "max_messages": 500,
+    # Gmail limits API cost per user per minute. Each message fetch is paced to stay
+    # under it, and rate-limit errors are retried with exponential backoff.
+    "requests_per_second": 4,
+    "max_retries": 8,
 }
 
 WEB_DEFAULTS = {"host": "127.0.0.1", "port": 8000}
