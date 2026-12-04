@@ -45,8 +45,8 @@ query = '(subject:(application OR applying OR applied OR interview OR assessment
 initial_lookback = "180d"
 incremental_lookback = "14d"
 max_messages = 500
-requests_per_second = 4       # pacing to stay under Gmail's per-user quota
-max_retries = 8               # retries (with exponential backoff) on rate-limit errors
+requests_per_second = 1       # pacing to stay under Gmail's per-user quota; halves itself if Gmail pushes back
+max_retries = 5               # quick retries on a rate-limit error before the longer 1-8 minute waits
 
 [web]
 host = "127.0.0.1"
