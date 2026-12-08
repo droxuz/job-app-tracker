@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from jobtracker.scrapers.base import SourceBlocked
-from jobtracker.scrapers.linkedin import (EXTRACT_CARDS_JS, EXTRACT_DETAIL_JS, _check_blocked, build_search_url,
+from jobtracker.scrapers.base import SignInWall, SourceBlocked
+from jobtracker.scrapers.linkedin import (EXTRACT_CARDS_JS, EXTRACT_DETAIL_JS, LinkedInSource, _check_blocked, build_search_url,
                                           find_salary, guess_workplace, merge_card_and_detail, parse_applicants,
                                           parse_posted, relative_to_datetime)
 
@@ -122,3 +122,59 @@ def test_rate_limit_status_is_a_block():
     for status in (429, 999):
         with pytest.raises(SourceBlocked):
             _check_blocked(Page(), Resp(status))
+
+
+def test_signin_page_is_a_soft_block():
+    class Page:
+        url = "https://www.linkedin.com/authwall?trk=x"
+
+    with pytest.raises(SignInWall):
+        _check_blocked(Page())
+    Page.url = "https://www.linkedin.com/checkpoint/challenge"
+    with pytest.raises(SourceBlocked) as e:
+        _check_blocked(Page())
+    assert not isinstance(e.value, SignInWall)
+
+
+class WallPage:
+    """goto lands on the sign-in page `walls` times, then on the real page."""
+
+    def __init__(self, walls):
+        self.walls, self.url, self.gotos = walls, "", 0
+
+    def goto(self, url, **kw):
+        self.gotos += 1
+        self.url = "https://www.linkedin.com/authwall" if self.gotos <= self.walls else url
+        return None
+
+
+def _src(monkeypatch, waits, **kw):
+    import jobtracker.scrapers.linkedin as li
+
+    monkeypatch.setattr(li.time, "sleep", waits.append)
+    return LinkedInSource(headless=True, delay_seconds=[0, 0], page_timeout_seconds=1, **kw)
+
+
+def test_signin_page_is_retried_after_short_waits(monkeypatch):
+    waits = []
+    src = _src(monkeypatch, waits, signin_retry_minutes=[1, 2, 3, 4, 5])
+    page = WallPage(walls=2)
+    src._goto(page, "https://www.linkedin.com/jobs/search/?keywords=x")
+    assert page.gotos == 3 and src.page_loads == 3
+    assert [w for w in waits if w] == [60, 120]
+
+
+def test_signin_page_that_stays_becomes_a_block(monkeypatch):
+    waits = []
+    src = _src(monkeypatch, waits, signin_retry_minutes=[1, 2])
+    with pytest.raises(SourceBlocked) as e:
+        src._goto(WallPage(walls=99), "https://www.linkedin.com/jobs/search/?keywords=x")
+    assert not isinstance(e.value, SignInWall) and [w for w in waits if w] == [60, 120]
+
+
+def test_signin_retries_respect_page_budget(monkeypatch):
+    from jobtracker.scrapers.base import PageBudgetExhausted
+
+    src = _src(monkeypatch, [], signin_retry_minutes=[1, 2, 3], max_page_loads=2)
+    with pytest.raises(PageBudgetExhausted):
+        src._goto(WallPage(walls=99), "https://www.linkedin.com/jobs/search/?keywords=x")

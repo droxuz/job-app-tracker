@@ -1,8 +1,9 @@
 import os
 
-from .base import JobPosting, JobSource, PageBudgetExhausted, SourceBlocked, is_internship
+from .base import JobPosting, JobSource, PageBudgetExhausted, SignInWall, SourceBlocked, is_internship
 
-__all__ = ["JobPosting", "JobSource", "PageBudgetExhausted", "SourceBlocked", "is_internship", "make_source"]
+__all__ = ["JobPosting", "JobSource", "PageBudgetExhausted", "SignInWall", "SourceBlocked", "is_internship",
+           "make_source"]
 
 
 def make_source(name: str, discovery_cfg: dict, base_path=None):
@@ -21,5 +22,6 @@ def make_source(name: str, discovery_cfg: dict, base_path=None):
             page_timeout_seconds=discovery_cfg["page_timeout_seconds"],
             storage_state=state,
             browser_executable=discovery_cfg["browser_executable"] or os.environ.get("PLAYWRIGHT_CHROMIUM") or None,
+            signin_retry_minutes=discovery_cfg["signin_retry_minutes"],
         )
     raise ValueError(f"unknown source {name!r}")

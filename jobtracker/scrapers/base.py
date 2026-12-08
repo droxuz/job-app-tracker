@@ -16,6 +16,11 @@ class SourceBlocked(RuntimeError):
     """The site showed a login wall, captcha or rate-limit page. We stop rather than evade it."""
 
 
+class SignInWall(SourceBlocked):
+    """A sign-in page instead of results. For guests LinkedIn shows these at random, and
+    loading the same page again a minute or two later usually works."""
+
+
 class PageBudgetExhausted(RuntimeError):
     """The run used up its page-load allowance for the day. Not an error: it just stops early."""
 
