@@ -101,26 +101,34 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         error = None
         def run_search(s, want: int) -> int:
             got = 0
-            for job in src.search(s.keywords, s.location, max_age_days=max_age, limit=want, seen=known,
-                                  experience=s.experience, job_type=s.job_type, remote=s.remote):
-                summary["seen"] += 1
-                row = job.to_row()
-                dup = db.find_duplicate_job(conn, row)
-                if dup:  # same posting already saved from another site
-                    db.record_duplicate(conn, dup, row)
+            while got < want:
+                asked, yielded, dups = want - got, 0, 0
+                for job in src.search(s.keywords, s.location, max_age_days=max_age, limit=asked, seen=known,
+                                      experience=s.experience, job_type=s.job_type, remote=s.remote):
+                    yielded += 1
+                    summary["seen"] += 1
+                    row = job.to_row()
+                    dup = db.find_duplicate_job(conn, row)
+                    if dup:  # same posting already saved from another site
+                        db.record_duplicate(conn, dup, row)
+                        conn.commit()
+                        dups += 1
+                        summary["duplicates"] += 1
+                        log.info("= %s | %s (already saved from another source)", job.title, job.company)
+                        continue
+                    _, inserted = db.upsert_job(conn, row)
                     conn.commit()
-                    summary["duplicates"] += 1
-                    log.info("= %s | %s (already saved from another source)", job.title, job.company)
-                    continue
-                _, inserted = db.upsert_job(conn, row)
-                conn.commit()
-                if inserted:
-                    got += 1
-                    summary["inserted"] += 1  # counted now, in case a block or the budget ends the search early
-                    log.info("+ %s | %s | %s | %s | intern=%s | HM=%s", job.title, job.company, job.location,
-                             job.posted_at, job.is_internship, job.hiring_manager or "-")
-                    if got >= want:
-                        break
+                    if inserted:
+                        got += 1
+                        summary["inserted"] += 1  # counted now, in case a block or the budget ends the search early
+                        log.info("+ %s | %s | %s | %s | intern=%s | HM=%s", job.title, job.company, job.location,
+                                 job.posted_at, job.is_internship, job.hiring_manager or "-")
+                        if got >= want:
+                            break
+                # Copies used up part of what was asked for. They're now known, so ask again for
+                # the rest; stop when the source ran out or nothing was a copy.
+                if yielded < asked or not dups:
+                    break
             return got
 
         try:

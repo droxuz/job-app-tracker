@@ -236,3 +236,36 @@ def test_same_posting_from_two_sites_is_saved_once(tmp_path):
         assert db.job_known(conn, "linkedin", "401")
     again = discovery.run(c, source=li)
     assert again["seen"] == 0  # the copy isn't looked at again
+
+
+def test_copies_dont_use_up_a_search(tmp_path):
+    from jobtracker.scrapers.base import JobPosting
+
+    class Src:
+        name = "linkedin"
+
+        def __init__(self, jobs):
+            self.jobs = jobs
+
+        def search(self, keywords, location, *, max_age_days, limit, seen, **kw):
+            n = 0
+            for j in self.jobs:
+                if n >= limit:
+                    return
+                if not seen(j.external_id):
+                    n += 1
+                    yield j
+
+        def close(self):
+            pass
+
+    c = Config(base=tmp_path, database=tmp_path / "t.db", discovery={**DISCOVERY_DEFAULTS, "max_jobs_per_day": 3},
+               searches=[Search("dev", "Toronto")], gmail=dict(GMAIL_DEFAULTS), web=dict(WEB_DEFAULTS))
+    with db.session(c.database) as conn:  # one job saved from a company board today; 2 left of the cap
+        db.upsert_job(conn, JobPosting("boards", "gh:1", "Developer", "Acme", location="Toronto").to_row())
+        conn.commit()
+    jobs = [JobPosting("linkedin", "1", "Developer", "Acme", location="Toronto", posted_at=RECENT),
+            JobPosting("linkedin", "2", "Analyst", "Acme", location="Toronto", posted_at=RECENT),
+            JobPosting("linkedin", "3", "Tester", "Acme", location="Toronto", posted_at=RECENT)]
+    s = discovery.run(c, source=Src(jobs))
+    assert s["duplicates"] == 1 and s["inserted"] == 2
