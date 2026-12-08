@@ -39,14 +39,16 @@ location = "Toronto, Ontario, Canada"
 # OAuth client file from Google Cloud Console (Desktop app). See README.
 credentials_file = "secrets/gmail_credentials.json"
 token_file = "secrets/gmail_token.json"
-# Gmail search used to find application emails. newer_than keeps each sync cheap;
-# the first run uses initial_lookback instead.
+# Gmail search used to find application emails. The first run (and gmail-sync --full)
+# reads the last initial_lookback. Later runs read everything since the last finished
+# sync, plus incremental_lookback of overlap, so a missed day or week is still covered.
 query = '(subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions'
 initial_lookback = "180d"
-incremental_lookback = "14d"
+incremental_lookback = "2d"
 max_messages = 500
 requests_per_second = 1       # pacing to stay under Gmail's per-user quota; halves itself if Gmail pushes back
-max_retries = 5               # quick retries on a rate-limit error before the longer 1-8 minute waits
+max_retries = 5               # quick retries on a rate-limit error before the longer waits below
+cooldown_minutes = [1, 2, 3, 4, 5]  # then wait this long before each further try, and stop cleanly after the last
 
 [web]
 host = "127.0.0.1"

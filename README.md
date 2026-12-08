@@ -61,7 +61,7 @@ You do this once. It gives the app **read-only** access to your Gmail:
 3. Open **Credentials**, then **Create credentials**, then **OAuth client ID**, then **Desktop app**. Download the JSON to `secrets/gmail_credentials.json`.
 4. Run `python -m jobtracker gmail-sync`. A browser opens for you to approve access. The token is saved to `secrets/gmail_token.json`, which git ignores.
 
-The first sync looks back 180 days. Later syncs look back 14 days. Each email is processed once, keyed by its Gmail message id.
+The first sync looks back 180 days (`initial_lookback`). It counts as the first sync until one finishes, and `gmail-sync --full` repeats it. Later syncs read everything since the last finished sync plus 2 days of overlap (`incremental_lookback`), so a daily run reads about 3 days of mail and a run after a week off still covers the whole week. If Gmail's per-minute quota runs out, the sync waits 1, 2, 3, 4 and then 5 minutes (`cooldown_minutes`) and then stops; the next run carries on where it left off. Each email is processed once, keyed by its Gmail message id.
 
 How statuses move:
 * `saved → applied → assessment → interview → offer / rejected / withdrawn / ghosted`

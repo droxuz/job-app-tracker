@@ -116,3 +116,30 @@ def test_unknown_top_level_key_rejected(tmp_path):
     p.write_text('timzone = "America/Toronto"\n')
     with pytest.raises(ValueError, match="timzone"):
         load(p)
+
+
+def test_search_window():
+    g = dict(GMAIL_DEFAULTS)
+    assert sync.search_window(g, None) == "newer_than:180d"                        # first sync
+    assert sync.search_window(g, "2026-12-08T12:00:00+00:00", full=True) == "newer_than:180d"
+    # later syncs: since the last finished sync, minus 2 days of overlap
+    assert sync.search_window(g, "2026-12-08T12:00:00+00:00") == "after:1796558400"  # 2026-12-06T12:00Z
+    assert sync.search_window({**g, "initial_lookback": "6m"}, None) == "newer_than:180d"
+
+
+def test_cooldowns_come_from_config(cfg, monkeypatch):
+    waits = []
+    monkeypatch.setattr(sync.time, "sleep", waits.append)
+    fake = FakeGmail(MSGS, fail_on="1", fail_times=99)
+    monkeypatch.setattr(sync, "_service", lambda c: fake)
+    stats = sync.sync_gmail(cfg)
+    assert waits == [60, 120, 180, 240, 300] and stats["stopped_early"]
+
+
+def test_bad_lookback_rejected(tmp_path):
+    from jobtracker.config import load
+
+    p = tmp_path / "config.toml"
+    p.write_text('[gmail]\nincremental_lookback = "2 days"\n')
+    with pytest.raises(ValueError, match="2 days"):
+        load(p)
