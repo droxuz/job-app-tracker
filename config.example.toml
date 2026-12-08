@@ -15,9 +15,13 @@ delay_seconds = [4, 9]
 # Most LinkedIn pages (searches + job pages) to open per day, across all runs.
 # Each new job costs one page and each search one more, so 40 covers 10-20 jobs.
 max_page_loads_per_day = 40
-# After a login wall, captcha, HTTP 429 or 999, leave LinkedIn alone this long.
-# Each block in a row doubles it (24h, 48h, 96h ... up to a week).
-cooldown_hours = 24
+# LinkedIn shows guests a sign-in page at random. The scraper waits this many minutes
+# and loads the page again, once per entry; [] stops at the first sign-in page.
+signin_retry_minutes = [1, 2, 3, 4, 5]
+# After a security check, captcha, HTTP 429 or 999 (or a sign-in page that didn't go
+# away), leave LinkedIn alone this long. Each block in a row doubles it (2h, 4h, 8h ...
+# up to 24h). Decimals work: 0.5 is 30 minutes.
+cooldown_hours = 2
 page_timeout_seconds = 45     # give up on a page that takes longer than this to load
 # Optional: a Playwright storage-state file from `python -m jobtracker linkedin-login`.
 # Logged-in pages show "Meet the hiring team" more often, but scraping while

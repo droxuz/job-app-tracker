@@ -137,12 +137,12 @@ def test_block_starts_cooldown_and_backoff_doubles(tmp_path):
     assert src.calls == 1 and again["blocked"].startswith("Cooling down")
     with db.session(c.database) as conn:
         first = datetime.fromisoformat(db.get_state(conn, "cooldown_until:linkedin"))
-        assert 23 < (first - datetime.now(timezone.utc)).total_seconds() / 3600 <= 24
+        assert 1.9 < (first - datetime.now(timezone.utc)).total_seconds() / 3600 <= 2
         db.set_state(conn, "cooldown_until:linkedin", "2000-01-01T00:00:00+00:00")  # cooldown over
     discovery.run(c, source=src)  # blocked again straight away
     with db.session(c.database) as conn:
         second = datetime.fromisoformat(db.get_state(conn, "cooldown_until:linkedin"))
-        assert 47 < (second - datetime.now(timezone.utc)).total_seconds() / 3600 <= 48
+        assert 3.9 < (second - datetime.now(timezone.utc)).total_seconds() / 3600 <= 4
         db.set_state(conn, "cooldown_until:linkedin", "2000-01-01T00:00:00+00:00")
     # A clean run resets the backoff.
     discovery.run(c, source=FakeSource())
@@ -228,10 +228,11 @@ def test_config_values_reach_scraper(tmp_path):
 
     p = tmp_path / "config.toml"
     p.write_text('[discovery]\ndelay_seconds = [1, 2]\npage_timeout_seconds = 20\nmax_jobs_per_day = 6\n'
+                 'signin_retry_minutes = [0.5, 1]\n'
                  '[[discovery.searches]]\nkeywords = "x"\n')
     c = load(p)
     src = make_source("linkedin", c.discovery, c.base)
-    assert src.delay == (1, 2) and src.timeout_ms == 20000
+    assert src.delay == (1, 2) and src.timeout_ms == 20000 and src.signin_retry_minutes == (0.5, 1)
     assert c.discovery["max_jobs_per_day"] == 6 and c.discovery["max_age_days"] == 7  # unset -> default
     p.write_text('[discovery]\ndelay_secs = [1, 2]\n')                                  # typo is caught
     with pytest.raises(ValueError, match="delay_secs"):

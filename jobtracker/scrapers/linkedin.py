@@ -10,8 +10,11 @@ own LinkedIn account.
 Staying unblocked (signed out, an IP-level rate limit is the realistic risk):
   * every page load goes through LinkedInSource._goto: a random wait, a daily
     page budget (discovery.max_page_loads_per_day) and a block check;
-  * HTTP 429/999, a login wall or a captcha raises SourceBlocked, and discovery
-    then leaves LinkedIn alone for cooldown_hours, doubling on repeat blocks;
+  * a sign-in page (which LinkedIn shows guests at random) is retried after
+    signin_retry_minutes (1, 2, 3, 4, 5 by default), each retry counting against the
+    page budget; if it is still there after the last wait, it counts as a block;
+  * HTTP 429/999, a security check or a captcha raises SourceBlocked, and discovery
+    then leaves LinkedIn alone for cooldown_hours, doubling on repeat blocks up to a day;
   * jobs already in the database are skipped before their page is opened.
 
 Flow:
@@ -31,7 +34,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterator
 from urllib.parse import urlencode
 
-from .base import JobPosting, PageBudgetExhausted, SourceBlocked
+from .base import JobPosting, PageBudgetExhausted, SignInWall, SourceBlocked
 
 log = logging.getLogger(__name__)
 
@@ -220,8 +223,10 @@ def guess_workplace(location: str | None, title: str | None, description: str | 
 
 def _check_blocked(page, response=None) -> None:
     url = page.url
-    if any(s in url for s in ("/authwall", "/checkpoint", "/uas/login", "/login")):
-        raise SourceBlocked(f"LinkedIn redirected to a login/verification page ({url}). Stopping for today.")
+    if "/checkpoint" in url:
+        raise SourceBlocked(f"LinkedIn redirected to a security check ({url}). Stopping.")
+    if any(s in url for s in ("/authwall", "/uas/login", "/login", "/signup")):
+        raise SignInWall(f"LinkedIn showed a sign-in page instead of results ({url}).")
     # 429 is a rate limit; 999 is LinkedIn's own "request denied" for suspected bots.
     if response is not None and response.status in (429, 999):
         raise SourceBlocked(f"LinkedIn answered HTTP {response.status} (rate limited). Stopping for today.")
@@ -232,7 +237,7 @@ class LinkedInSource:
 
     def __init__(self, *, headless: bool, delay_seconds, page_timeout_seconds: float,
                  storage_state: str | None = None, browser_executable: str | None = None,
-                 max_page_loads: int | None = None):
+                 max_page_loads: int | None = None, signin_retry_minutes=()):
         """All tuning comes from [discovery] in config.toml (defaults in config.DISCOVERY_DEFAULTS)."""
         self.headless = headless
         self.delay = tuple(delay_seconds)
@@ -242,6 +247,7 @@ class LinkedInSource:
         # Pages this source may still open in this run (search + job pages). None = no limit.
         self.max_page_loads = max_page_loads
         self.page_loads = 0
+        self.signin_retry_minutes = tuple(float(m) for m in signin_retry_minutes)
         self._pw = self._browser = self._ctx = None
 
     # ---- browser lifecycle ----
@@ -275,14 +281,26 @@ class LinkedInSource:
         time.sleep(random.uniform(*self.delay))
 
     def _goto(self, page, url: str) -> None:
-        """Every LinkedIn page load goes through here: budget check, random wait, block check."""
-        if self.max_page_loads is not None and self.page_loads >= self.max_page_loads:
-            raise PageBudgetExhausted(f"Used the page-load budget ({self.max_page_loads}) for today.")
-        if self.page_loads:
-            self._pause()
-        self.page_loads += 1
-        response = page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
-        _check_blocked(page, response)
+        """Every LinkedIn page load goes through here: budget check, random wait, block check.
+
+        A sign-in page is retried after each of signin_retry_minutes; once those run out
+        it is treated as a block.
+        """
+        for wait_min in (*self.signin_retry_minutes, None):
+            if self.max_page_loads is not None and self.page_loads >= self.max_page_loads:
+                raise PageBudgetExhausted(f"Used the page-load budget ({self.max_page_loads}) for today.")
+            if self.page_loads:
+                self._pause()
+            self.page_loads += 1
+            response = page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            try:
+                _check_blocked(page, response)
+                return
+            except SignInWall as e:
+                if wait_min is None:
+                    raise SourceBlocked(f"{e} Still there after {len(self.signin_retry_minutes)} retries.") from e
+                log.info("%s Trying again in %g min.", e, wait_min)
+                time.sleep(wait_min * 60)
 
     # ---- scraping ----
     def search(self, keywords: str, location: str, *, max_age_days: int = 7, limit: int = 10,

@@ -18,7 +18,8 @@ DISCOVERY_DEFAULTS = {
     "delay_seconds": [4, 9],       # random pause between page loads, in seconds
     "page_timeout_seconds": 45,    # how long to wait for a LinkedIn page to load
     "max_page_loads_per_day": 40,  # LinkedIn pages (searches + job pages) per day, across runs
-    "cooldown_hours": 24,          # back off this long after a block, doubling on repeat blocks
+    "signin_retry_minutes": [1, 2, 3, 4, 5],  # waits before reloading a random sign-in page
+    "cooldown_hours": 2,           # back off this long after a real block, doubling on repeat blocks (max 24h)
     "storage_state": "",
     "browser_executable": "",
 }
@@ -94,6 +95,8 @@ def load(path: str | os.PathLike | None = None) -> Config:
     disc = dict(raw.get("discovery", {}))
     searches = [Search(**s) for s in disc.pop("searches", [])]
     disc = _merge("discovery", disc, DISCOVERY_DEFAULTS, path.name)
+    if any(float(m) < 0 for m in disc["signin_retry_minutes"]):
+        raise ValueError("discovery.signin_retry_minutes must be a list of minutes >= 0")
     lo, hi = (float(x) for x in disc["delay_seconds"])
     if not 0 <= lo <= hi:
         raise ValueError("discovery.delay_seconds must be [min, max] with 0 <= min <= max")
