@@ -114,16 +114,17 @@ def load(path: str | os.PathLike | None = None) -> Config:
     searches = [Search(**s) for s in disc.pop("searches", [])]
     jobspy = _merge("discovery.jobspy", disc.pop("jobspy", {}), JOBSPY_DEFAULTS, path.name)
     boards = _merge("discovery.boards", disc.pop("boards", {}), BOARDS_DEFAULTS, path.name)
-    companies = [dict(c) for c in disc.pop("companies", [])]
+    from .scrapers.boards import normalise_company
+
+    companies = [normalise_company(c) for c in disc.pop("companies", [])]
     disc = _merge("discovery", disc, DISCOVERY_DEFAULTS, path.name)
     disc.update(jobspy=jobspy, boards=boards, companies=companies)
     for s in disc["sources"]:
         if s not in ("linkedin", "boards") and not s.startswith("jobspy:"):
             raise ValueError(f"Unknown discovery source {s!r}: use linkedin, boards or jobspy:<site>")
     for c in companies:
-        if c.get("ats") not in ATS_KINDS or not (c.get("slug") or c.get("url")):
-            raise ValueError(f"[[discovery.companies]] entry {c} needs ats = one of {ATS_KINDS} and a slug "
-                             "(or url for workday)")
+        if c["ats"] not in ATS_KINDS:
+            raise ValueError(f"[[discovery.companies]] entry {c} has ats = {c['ats']!r}; use one of {ATS_KINDS}")
     if "boards" in disc["sources"] and not companies:
         raise ValueError('discovery.sources includes "boards" but no [[discovery.companies]] are listed')
     if any(float(m) < 0 for m in disc["signin_retry_minutes"]):

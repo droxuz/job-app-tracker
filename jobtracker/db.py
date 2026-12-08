@@ -8,9 +8,10 @@ swapping the connection.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -106,6 +107,16 @@ CREATE TABLE IF NOT EXISTS processed_emails (
     outcome      TEXT NOT NULL            -- status it produced, or 'skipped'
 );
 
+CREATE TABLE IF NOT EXISTS job_aliases (
+    -- the same posting found on another site; points at the job that was kept
+    source       TEXT NOT NULL,
+    external_id  TEXT NOT NULL,
+    job_id       INTEGER NOT NULL REFERENCES jobs(id),
+    url          TEXT,
+    seen_at      TEXT NOT NULL,
+    PRIMARY KEY (source, external_id)
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -181,6 +192,56 @@ def upsert_job(conn: sqlite3.Connection, job: dict) -> tuple[int, bool]:
         + [job.get(c) for c in cols],
     )
     return cur.lastrowid, True
+
+
+def job_known(conn: sqlite3.Connection, source: str, external_id: str) -> bool:
+    """Already saved, or already recognised as a copy of a saved job."""
+    return bool(conn.execute("SELECT 1 FROM jobs WHERE source=? AND external_id=?", (source, external_id)).fetchone()
+                or conn.execute("SELECT 1 FROM job_aliases WHERE source=? AND external_id=?",
+                                (source, external_id)).fetchone())
+
+
+_NOISE = {"summer", "fall", "winter", "spring", "term", "month", "months", "remote", "hybrid", "onsite", "on",
+          "site", "toronto", "canada", "ontario"}
+
+
+def _job_title_key(t: str | None) -> frozenset[str]:
+    return frozenset(w for w in _title_tokens(t) if w not in _NOISE and not re.fullmatch(r"(19|20)\d\d", w))
+
+
+def _city(loc: str | None) -> str | None:
+    if not loc or "remote" in loc.lower():
+        return None
+    city = re.sub(r"[^a-z ]", "", loc.split(",")[0].lower()).strip()
+    return city or None
+
+
+def find_duplicate_job(conn: sqlite3.Connection, job: dict, days: int = 30) -> int | None:
+    """A job from another source with the same company, the same title words and the same
+    city in the last `days` days: the same posting seen on LinkedIn, Indeed and the company
+    site. Strict on titles ("Software Engineer I" vs "II" are different jobs)."""
+    key, title = norm_company(job.get("company")), _job_title_key(job.get("title"))
+    if not key or not title:
+        return None
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+    city = _city(job.get("location"))
+    for r in conn.execute("SELECT id, company, title, location FROM jobs WHERE source != ? AND discovered_at >= ? "
+                          "ORDER BY id", (job["source"], since)):
+        other_city = _city(r["location"])
+        if (_company_match(key, norm_company(r["company"])) and _job_title_key(r["title"]) == title
+                and (city is None or other_city is None or city == other_city)):
+            return r["id"]
+    return None
+
+
+def record_duplicate(conn: sqlite3.Connection, job_id: int, job: dict) -> None:
+    """Remember the copy, and fill in anything the kept job was missing (e.g. a hiring manager)."""
+    fill = ["hiring_manager", "hiring_manager_title", "hiring_manager_url", "salary", "description", "seniority",
+            "employment_type", "workplace_type", "applicants", "company_url", "industries", "job_function"]
+    conn.execute(f"UPDATE jobs SET {', '.join(f'{c}=COALESCE({c}, ?)' for c in fill)} WHERE id=?",
+                 [job.get(c) for c in fill] + [job_id])
+    conn.execute("INSERT OR IGNORE INTO job_aliases (source, external_id, job_id, url, seen_at) VALUES (?,?,?,?,?)",
+                 (job["source"], job["external_id"], job_id, job.get("url"), utcnow()))
 
 
 def page_loads_since(conn: sqlite3.Connection, since_iso: str, source: str) -> int:

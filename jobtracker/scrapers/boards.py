@@ -10,14 +10,15 @@ Each board lists all of a company's openings, so jobs are kept only if they matc
 and aren't in the database yet. Every company is fetched once per run.
 
     [[discovery.companies]]
-    name = "Wealthsimple"
-    ats = "ashby"            # greenhouse | lever | ashby | workday
-    slug = "wealthsimple"    # the name in the board's URL, e.g. jobs.ashbyhq.com/wealthsimple
+    url = "https://jobs.ashbyhq.com/wealthsimple/1234-abcd"   # any job or board link; ats + slug are worked out
 
     [[discovery.companies]]
-    name = "TD"
-    ats = "workday"
-    url = "https://td.wd3.myworkdayjobs.com/TD_Bank_Careers"   # the careers site address
+    name = "TD"                                               # optional; defaults to the slug
+    url = "https://td.wd3.myworkdayjobs.com/en-US/TD_Bank_Careers/job/Toronto/Engineer_R123"
+
+    [[discovery.companies]]
+    ats = "greenhouse"       # or give ats + slug yourself: greenhouse | lever | ashby | workday
+    slug = "exampleco"
 """
 from __future__ import annotations
 
@@ -127,6 +128,58 @@ def parse_ashby(company: dict, data: dict) -> list[JobPosting]:
             {"hybrid": "Hybrid", "onsite": "On-site"}.get(wt),
             salary=((j.get("compensation") or {}).get("compensationTierSummary")), apply_type="offsite"))
     return out
+
+
+_BOARD_HOSTS = {
+    "greenhouse": re.compile(r"^(?:job-boards|boards|boards-api)\.(?:eu\.)?greenhouse\.io$"),
+    "lever": re.compile(r"^jobs\.(?:eu\.)?lever\.co$"),
+    "ashby": re.compile(r"^jobs\.ashbyhq\.com$"),
+}
+
+
+def detect_board(url: str) -> tuple[str, str]:
+    """A careers or job link -> (ats, slug). For Workday the slug is the site URL."""
+    u = urlparse(url if "//" in url else "https://" + url)
+    host = u.netloc.lower()
+    parts = [p for p in u.path.split("/") if p]
+    if host.endswith("myworkdayjobs.com"):
+        return "workday", workday_api(url)[0]
+    for ats, pattern in _BOARD_HOSTS.items():
+        if pattern.match(host):
+            if ats == "greenhouse" and parts[:2] == ["v1", "boards"]:
+                parts = parts[2:]
+            if ats == "greenhouse" and parts and parts[0] == "embed":  # embed/job_board?for=slug
+                m = re.search(r"(?:^|&)for=([\w-]+)", u.query)
+                parts = [m.group(1)] if m else []
+            if parts:
+                return ats, parts[0]
+    raise ValueError(f"Can't tell which job board {url} is. Paste a link from a page on greenhouse.io, "
+                     "lever.co, ashbyhq.com or myworkdayjobs.com (open any job on the careers page), or set "
+                     "ats and slug yourself.")
+
+
+def normalise_company(c: dict) -> dict:
+    """Fill in ats/slug from url, and a display name, for one [[discovery.companies]] entry."""
+    c = dict(c)
+    if not c.get("ats"):
+        if not c.get("url"):
+            raise ValueError(f"[[discovery.companies]] entry {c} needs a url (or ats + slug)")
+        c["ats"], slug = detect_board(c["url"])
+        if c["ats"] == "workday":
+            c["url"] = slug
+        else:
+            c["slug"] = slug
+    elif c["ats"] == "workday":
+        if not c.get("url"):
+            raise ValueError(f"[[discovery.companies]] workday entry {c} needs the careers site url")
+        c["url"] = workday_api(c["url"])[0]
+    elif not c.get("slug"):
+        if not c.get("url"):
+            raise ValueError(f"[[discovery.companies]] entry {c} needs a slug or url")
+        c["slug"] = detect_board(c["url"])[1]
+    if not c.get("name"):
+        c["name"] = c.get("slug") or urlparse(c["url"]).netloc.split(".")[0]
+    return c
 
 
 def workday_api(url: str) -> tuple[str, str]:

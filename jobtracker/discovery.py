@@ -67,7 +67,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
     max_age = int(d["max_age_days"])
     page_budget = int(d["max_page_loads_per_day"])
     cooldown_hours = float(d["cooldown_hours"])
-    summary = {"inserted": 0, "seen": 0, "remaining_before": 0, "blocked": None, "page_loads": 0}
+    summary = {"inserted": 0, "seen": 0, "duplicates": 0, "remaining_before": 0, "blocked": None, "page_loads": 0}
 
     with db.session(cfg.database) as conn:
         already = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))  # all sources share the cap
@@ -97,15 +97,22 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         db_source = getattr(src, "name", source_name)
         if hasattr(src, "max_page_loads"):
             src.max_page_loads = pages_left
-        known = lambda ext_id: conn.execute(  # noqa: E731
-            "SELECT 1 FROM jobs WHERE source=? AND external_id=?", (db_source, ext_id)).fetchone() is not None
+        known = lambda ext_id: db.job_known(conn, db_source, ext_id)  # noqa: E731
         error = None
         def run_search(s, want: int) -> int:
             got = 0
             for job in src.search(s.keywords, s.location, max_age_days=max_age, limit=want, seen=known,
                                   experience=s.experience, job_type=s.job_type, remote=s.remote):
                 summary["seen"] += 1
-                _, inserted = db.upsert_job(conn, job.to_row())
+                row = job.to_row()
+                dup = db.find_duplicate_job(conn, row)
+                if dup:  # same posting already saved from another site
+                    db.record_duplicate(conn, dup, row)
+                    conn.commit()
+                    summary["duplicates"] += 1
+                    log.info("= %s | %s (already saved from another source)", job.title, job.company)
+                    continue
+                _, inserted = db.upsert_job(conn, row)
                 conn.commit()
                 if inserted:
                     got += 1
