@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,16 +27,27 @@ GMAIL_DEFAULTS = {
     "credentials_file": "secrets/gmail_credentials.json",
     "token_file": "secrets/gmail_token.json",
     "query": '(subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions',
-    "initial_lookback": "180d",
-    "incremental_lookback": "14d",
+    "initial_lookback": "180d",     # first sync (or --full): how far back to read
+    "incremental_lookback": "2d",   # later syncs: everything since the last sync, plus this much overlap
     "max_messages": 500,
     # Gmail limits API cost per user per minute. Each message fetch is paced to stay
     # under it, and rate-limit errors are retried with exponential backoff.
     "requests_per_second": 1,
     "max_retries": 5,
+    # If Gmail still refuses after the quick retries, wait this many minutes before each
+    # further try, then stop cleanly (the next run resumes).
+    "cooldown_minutes": [1, 2, 3, 4, 5],
 }
 
 WEB_DEFAULTS = {"host": "127.0.0.1", "port": 8000}
+
+
+def lookback_days(value: str) -> int:
+    """'2d', '6m' or '1y' (Gmail's newer_than units) as a number of days."""
+    m = re.fullmatch(r"\s*(\d+)\s*([dmy])\s*", str(value))
+    if not m:
+        raise ValueError(f"Lookback {value!r} must look like '2d', '6m' or '1y'")
+    return int(m[1]) * {"d": 1, "m": 30, "y": 365}[m[2]]
 
 
 def _merge(section: str, given: dict, defaults: dict, source: str) -> dict:
@@ -85,13 +97,18 @@ def load(path: str | os.PathLike | None = None) -> Config:
     lo, hi = (float(x) for x in disc["delay_seconds"])
     if not 0 <= lo <= hi:
         raise ValueError("discovery.delay_seconds must be [min, max] with 0 <= min <= max")
+    gmail = _merge("gmail", raw.get("gmail", {}), GMAIL_DEFAULTS, path.name)
+    for key in ("initial_lookback", "incremental_lookback"):
+        lookback_days(gmail[key])  # fail early on a typo
+    if any(float(m) <= 0 for m in gmail["cooldown_minutes"]):
+        raise ValueError("gmail.cooldown_minutes must be a list of positive numbers")
     db = Path(os.environ.get("JOBTRACKER_DB") or raw.get("database", "data/jobtracker.db"))
     return Config(
         base=base,
         database=db if db.is_absolute() else base / db,
         discovery=disc,
         searches=searches,
-        gmail=_merge("gmail", raw.get("gmail", {}), GMAIL_DEFAULTS, path.name),
+        gmail=gmail,
         web=_merge("web", raw.get("web", {}), WEB_DEFAULTS, path.name),
         timezone=raw.get("timezone", "America/Toronto"),
     )

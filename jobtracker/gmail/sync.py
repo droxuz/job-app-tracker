@@ -15,10 +15,11 @@ import html
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 from .. import db
+from ..config import lookback_days
 from .classify import classify
 
 log = logging.getLogger(__name__)
@@ -189,13 +190,13 @@ def _is_rate_limit(e) -> bool:
     return e.resp.status in (403, 429) and b"ateLimitExceeded" in (e.content or b"")
 
 
-def _execute(request, pacer: _Pacer, retries: int, cooldowns: tuple[int, ...] = (60, 120, 240, 480)):
+def _execute(request, pacer: _Pacer, retries: int, cooldowns: tuple[float, ...] = (60, 120, 180, 240, 300)):
     """Run a Gmail request.
 
     The client library first retries 429 / 403 rateLimitExceeded / 5xx with short
     exponential backoff (num_retries). If Gmail still refuses, the per-minute quota is
-    used up: halve the pace, wait for the window to reset (1, 2, 4, then 8 minutes), and
-    try again. After that, raise QuotaExhausted so the caller can stop cleanly.
+    used up: halve the pace, wait `cooldowns` seconds (by default 1, 2, 3, 4, then 5
+    minutes), and try again. After that, raise QuotaExhausted so the caller can stop cleanly.
     """
     from googleapiclient.errors import HttpError
 
@@ -214,12 +215,13 @@ def _execute(request, pacer: _Pacer, retries: int, cooldowns: tuple[int, ...] = 
             time.sleep(wait_s)
 
 
-def list_message_ids(service, query: str, max_messages: int, pacer: _Pacer, retries: int) -> list[str]:
+def list_message_ids(service, query: str, max_messages: int, pacer: _Pacer, retries: int,
+                     cooldowns: tuple[float, ...] = (60, 120, 180, 240, 300)) -> list[str]:
     """Message ids matching the query, newest first (listing is cheap; full fetches are not)."""
     ids, token = [], None
     while len(ids) < max_messages:
         resp = _execute(service.users().messages().list(
-            userId="me", q=query, pageToken=token, maxResults=min(500, max_messages - len(ids))), pacer, retries)
+            userId="me", q=query, pageToken=token, maxResults=min(500, max_messages - len(ids))), pacer, retries, cooldowns)
         ids += [m["id"] for m in resp.get("messages", [])]
         token = resp.get("nextPageToken")
         if not token:
@@ -227,8 +229,9 @@ def list_message_ids(service, query: str, max_messages: int, pacer: _Pacer, retr
     return ids[:max_messages]
 
 
-def fetch_message(service, msg_id: str, pacer: _Pacer, retries: int) -> dict:
-    msg = _execute(service.users().messages().get(userId="me", id=msg_id, format="full"), pacer, retries)
+def fetch_message(service, msg_id: str, pacer: _Pacer, retries: int,
+                  cooldowns: tuple[float, ...] = (60, 120, 180, 240, 300)) -> dict:
+    msg = _execute(service.users().messages().get(userId="me", id=msg_id, format="full"), pacer, retries, cooldowns)
     headers = {h["name"].lower(): h["value"] for h in msg["payload"].get("headers", [])}
     return {
         "id": msg["id"],
@@ -239,6 +242,20 @@ def fetch_message(service, msg_id: str, pacer: _Pacer, retries: int) -> dict:
         "snippet": html.unescape(msg.get("snippet", "")),
         "body": _body_from_payload(msg["payload"])[:8000],
     }
+
+
+def search_window(gmail_cfg: dict, last_sync: str | None, full: bool = False) -> str:
+    """The date part of the Gmail query.
+
+    First sync (or --full): the last `initial_lookback` (180 days by default).
+    After that: everything since the last finished sync, minus `incremental_lookback`
+    (2 days by default) of overlap. Daily runs read about 3 days of mail, and if the
+    computer was off for a week the next run still covers the whole gap.
+    """
+    if full or not last_sync:
+        return f"newer_than:{lookback_days(gmail_cfg['initial_lookback'])}d"
+    since = datetime.fromisoformat(last_sync) - timedelta(days=lookback_days(gmail_cfg["incremental_lookback"]))
+    return f"after:{int(since.timestamp())}"
 
 
 def sync_gmail(cfg, *, full: bool = False, batch_size: int = 25) -> dict:
@@ -252,15 +269,14 @@ def sync_gmail(cfg, *, full: bool = False, batch_size: int = 25) -> dict:
     g = cfg.gmail
     pacer = _Pacer(float(g["requests_per_second"]))
     retries = int(g["max_retries"])
+    cooldowns = tuple(float(m) * 60 for m in g["cooldown_minutes"])
     totals = {"messages": 0, "matched": 0, "created": 0, "updated": 0, "skipped": 0, "duplicates": 0}
     with db.session(cfg.database) as conn:
-        first = db.get_state(conn, "gmail_last_sync") is None
-        lookback = g["initial_lookback"] if (first or full) else g["incremental_lookback"]
-        query = f"({g['query']}) newer_than:{lookback}"
+        query = f"({g['query']}) {search_window(g, db.get_state(conn, 'gmail_last_sync'), full)}"
         service = _service(cfg)
         log.info("Gmail query: %s", query)
         try:
-            ids = list_message_ids(service, query, int(g["max_messages"]), pacer, retries)
+            ids = list_message_ids(service, query, int(g["max_messages"]), pacer, retries, cooldowns)
         except QuotaExhausted:
             log.warning("Gmail quota exhausted before any messages could be listed; try again later.")
             return {**totals, "stopped_early": True}
@@ -273,7 +289,7 @@ def sync_gmail(cfg, *, full: bool = False, batch_size: int = 25) -> dict:
                 batch = []
                 try:
                     for i in new_ids[start:start + batch_size]:
-                        batch.append(fetch_message(service, i, pacer, retries))
+                        batch.append(fetch_message(service, i, pacer, retries, cooldowns))
                 finally:
                     # Save whatever was fetched, even if the quota ran out mid-batch.
                     for k, v in import_messages(conn, batch).items():
