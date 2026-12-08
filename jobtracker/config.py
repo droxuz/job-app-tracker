@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # The one place discovery defaults live. config.toml overrides any of these;
 # nothing else in the code carries its own fallback value.
 DISCOVERY_DEFAULTS = {
+    # Where to look, in order. All sources share the daily cap; a blocked one is skipped.
+    # "linkedin" (built-in scraper), "jobspy:indeed", "jobspy:linkedin", ... (python-jobspy),
+    # "boards" (the [[discovery.companies]] career boards).
+    "sources": ["linkedin"],
     "max_jobs_per_day": 10,
     "min_jobs_per_day": 5,
     "max_age_days": 7,
@@ -23,6 +27,20 @@ DISCOVERY_DEFAULTS = {
     "storage_state": "",
     "browser_executable": "",
 }
+
+JOBSPY_DEFAULTS = {
+    "country": "canada",           # Indeed country site (ca.indeed.com)
+    "distance_miles": 50,
+    "fetch_description": True,     # one more request per job, but gives the full description
+}
+
+BOARDS_DEFAULTS = {
+    # Company boards list every opening, so they're filtered here. Empty = keep everything.
+    "title_keywords": [],          # keep a job if its title contains any of these words
+    "locations": [],               # ... and its location contains any of these
+}
+
+ATS_KINDS = ("greenhouse", "lever", "ashby", "workday")
 
 GMAIL_DEFAULTS = {
     "credentials_file": "secrets/gmail_credentials.json",
@@ -94,7 +112,20 @@ def load(path: str | os.PathLike | None = None) -> Config:
     base = path.resolve().parent
     disc = dict(raw.get("discovery", {}))
     searches = [Search(**s) for s in disc.pop("searches", [])]
+    jobspy = _merge("discovery.jobspy", disc.pop("jobspy", {}), JOBSPY_DEFAULTS, path.name)
+    boards = _merge("discovery.boards", disc.pop("boards", {}), BOARDS_DEFAULTS, path.name)
+    companies = [dict(c) for c in disc.pop("companies", [])]
     disc = _merge("discovery", disc, DISCOVERY_DEFAULTS, path.name)
+    disc.update(jobspy=jobspy, boards=boards, companies=companies)
+    for s in disc["sources"]:
+        if s not in ("linkedin", "boards") and not s.startswith("jobspy:"):
+            raise ValueError(f"Unknown discovery source {s!r}: use linkedin, boards or jobspy:<site>")
+    for c in companies:
+        if c.get("ats") not in ATS_KINDS or not (c.get("slug") or c.get("url")):
+            raise ValueError(f"[[discovery.companies]] entry {c} needs ats = one of {ATS_KINDS} and a slug "
+                             "(or url for workday)")
+    if "boards" in disc["sources"] and not companies:
+        raise ValueError('discovery.sources includes "boards" but no [[discovery.companies]] are listed')
     if any(float(m) < 0 for m in disc["signin_retry_minutes"]):
         raise ValueError("discovery.signin_retry_minutes must be a list of minutes >= 0")
     lo, hi = (float(x) for x in disc["delay_seconds"])

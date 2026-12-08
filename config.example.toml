@@ -4,7 +4,14 @@ database = "data/jobtracker.db"
 timezone = "America/Toronto"   # used for the "per day" cap
 
 [discovery]
-# Hard daily cap across all searches. The scraper stops once this many new jobs
+# Where to look, in order. They share the daily cap: the next source only runs if the
+# ones before it didn't fill it, and a blocked source is skipped.
+#   "boards"        company career boards listed under [[discovery.companies]] below
+#   "jobspy:indeed" Indeed via python-jobspy (pip install python-jobspy); also jobspy:linkedin, jobspy:glassdoor ...
+#   "linkedin"      the built-in LinkedIn scraper
+sources = ["linkedin"]
+# sources = ["boards", "jobspy:indeed", "linkedin"]
+# Hard daily cap across all searches and sources. The scraper stops once this many new jobs
 # have been saved today (local time). Keep it small: LinkedIn rate-limits bots.
 max_jobs_per_day = 10
 min_jobs_per_day = 5          # informational; the run logs a warning if it finds fewer
@@ -38,6 +45,30 @@ location = "Toronto, Ontario, Canada"
 # Optional LinkedIn filters: experience = ["1","2"] (1 internship, 2 entry, 3 associate ...)
 # job_type = ["I","F"] (I internship, F full-time, C contract, P part-time)
 # remote = ["1","2","3"] (1 on-site, 2 remote, 3 hybrid)
+# JobSpy uses the same keywords and location, plus job_type (one type) and remote = ["2"].
+
+[discovery.jobspy]
+country = "canada"          # which Indeed site (ca.indeed.com)
+distance_miles = 50
+fetch_description = true
+
+# Company career boards. Greenhouse, Lever and Ashby publish each company's openings as a
+# public feed; Workday career sites load theirs from a JSON endpoint on the company site.
+# slug = the name in the board's address (boards.greenhouse.io/<slug>, jobs.lever.co/<slug>,
+# jobs.ashbyhq.com/<slug>). For Workday, paste the careers site address as url.
+[discovery.boards]
+title_keywords = ["software", "developer", "engineer", "data", "intern", "co-op"]  # any of these in the title
+locations = ["toronto", "ontario", "canada", "remote"]                            # any of these in the location
+
+# [[discovery.companies]]
+# name = "Example Co"
+# ats = "greenhouse"        # greenhouse | lever | ashby | workday
+# slug = "exampleco"
+#
+# [[discovery.companies]]
+# name = "Example Bank"
+# ats = "workday"
+# url = "https://examplebank.wd3.myworkdayjobs.com/Careers"
 
 [gmail]
 # OAuth client file from Google Cloud Console (Desktop app). See README.
