@@ -65,7 +65,7 @@ def main(argv=None) -> int:
 
         if args.headed:
             cfg.discovery["headless"] = False
-        print(json.dumps(discovery.run(cfg, limit=args.limit), indent=2))
+        print(json.dumps(discovery.run_all(cfg, limit=args.limit), indent=2))
     elif args.cmd == "gmail-sync":
         from .gmail.sync import sync_gmail
 
@@ -82,7 +82,7 @@ def main(argv=None) -> int:
         from .gmail.sync import sync_gmail
 
         rc = 0
-        for name, fn in (("discover", lambda: discovery.run(cfg)), ("gmail-sync", lambda: sync_gmail(cfg))):
+        for name, fn in (("discover", lambda: discovery.run_all(cfg)), ("gmail-sync", lambda: sync_gmail(cfg))):
             try:
                 print(name, json.dumps(fn()))
             except SystemExit as ex:  # missing config for one half shouldn't stop the other

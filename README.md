@@ -33,7 +33,7 @@ python -m jobtracker init-db
 
 macOS/Linux are the same, with `python3 -m venv .venv` and `source .venv/bin/activate`.
 
-### 1. Job discovery (LinkedIn)
+### 1. Job discovery (LinkedIn, Indeed, company boards)
 
 Edit `[[discovery.searches]]` in `config.toml` (keywords, location, and optional LinkedIn filters). Then run:
 
@@ -49,6 +49,13 @@ What it does:
 * It records **"Meet the hiring team"** when shown. LinkedIn often hides it from signed-out visitors, so expect this field to be blank for many postings.
 
 > **LinkedIn risk.** LinkedIn's User Agreement forbids scraping, and LinkedIn blocks bots. The scraper keeps volume low on purpose: at most `max_page_loads_per_day` page loads (40 by default, shared by every run that day), 4 to 9 second random pauses before every page, and no proxies or stealth tricks. LinkedIn shows guests a sign-in page at random, so when that happens the scraper waits and loads the same page again (`signin_retry_minutes`: after 1, 2, 3, 4, then 5 minutes). If the sign-in page is still there after that, or it hits a security check, captcha, or HTTP 429/999, it **stops** and leaves LinkedIn alone for `cooldown_hours` (2h, doubling each time it's blocked again, up to 24h), and logs this in the *Scraper runs* table. It does not try to get around the block. `python -m jobtracker linkedin-login` lets you save a signed-in session, which shows hiring managers more often, but then the risk lands on your own account. Signed-out is the default.
+
+#### More sources: Indeed (JobSpy) and company career boards
+
+`[discovery] sources` picks where to look, in order, for example `["boards", "jobspy:indeed", "linkedin"]`. All sources share the 5 to 10 a day cap. Each one only runs if the ones before it didn't fill the cap, and a blocked source pauses on its own (same `cooldown_hours`) while the others carry on.
+
+* **`boards`: company career boards.** Greenhouse, Lever and Ashby publish every company's open jobs as a public JSON feed meant for other sites to show, so there is no scraping and nothing to get blocked by. Workday career sites (the big banks and insurers) load their listings from a JSON endpoint on the company's own careers site. List the companies you care about under `[[discovery.companies]]`. Each company is fetched once per run, and jobs are kept when the title matches `[discovery.boards] title_keywords`, the location matches `locations`, and the job was posted within `max_age_days`.
+* **`jobspy:<site>`: [JobSpy](https://github.com/speedyapply/JobSpy).** Run `pip install python-jobspy` first. `jobspy:indeed` searches Indeed Canada with your `[[discovery.searches]]`. JobSpy also offers `linkedin`, `glassdoor`, `google` and `zip_recruiter`. `jobspy:linkedin` hits the same public LinkedIn pages as the built-in scraper, so it gets the same rate limits, but its results are matched to the same jobs so nothing is saved twice. JobSpy doesn't return hiring managers. Like LinkedIn, Indeed's terms forbid scraping, and JobSpy makes its requests look like a regular browser. JobSpy supports proxies, but this tracker doesn't use them.
 
 Other sources plug in through `jobtracker/scrapers/base.py` (`JobSource`). Write a class with `search()` and register it in `scrapers/__init__.py`.
 
@@ -119,7 +126,7 @@ Covers the LinkedIn extractors (run in a real Chromium against saved HTML), the 
 jobtracker/
   db.py               schema, matching, status rules
   discovery.py        daily cap + 7-day window
-  scrapers/           JobSource protocol, LinkedIn (Playwright)
+  scrapers/           JobSource protocol, LinkedIn (Playwright), JobSpy, company boards
   gmail/              classifier + Gmail API sync
   web/                Flask app, templates, CSS
   apply/              auto-apply hook

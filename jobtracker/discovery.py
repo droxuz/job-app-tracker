@@ -6,7 +6,7 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import db
-from .config import Config
+from .config import Config, Search
 from .scrapers import PageBudgetExhausted, SourceBlocked, make_source
 
 log = logging.getLogger(__name__)
@@ -40,7 +40,27 @@ def _start_cooldown(conn, source_name: str, base_hours: float) -> datetime:
     return until
 
 
-def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None, source=None) -> dict:
+def run_all(cfg: Config, *, limit: int | None = None) -> dict:
+    """Run each configured source in order until the day's cap is met. Sources share the cap;
+    one that is blocked or cooling down is skipped and the next one carries on."""
+    per_source = {}
+    for name in cfg.discovery["sources"]:
+        s = run(cfg, source_name=name, limit=limit, warn_floor=False)
+        per_source[name] = s
+        if s["remaining_before"] - s["inserted"] <= 0 and not s["blocked"]:
+            break
+    total = {"inserted": sum(s["inserted"] for s in per_source.values()), "sources": per_source}
+    with db.session(cfg.database) as conn:
+        today = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))
+    floor, cap = int(cfg.discovery["min_jobs_per_day"]), int(limit or cfg.discovery["max_jobs_per_day"])
+    if today < floor:
+        log.warning("Only %d new jobs today (target %d-%d). Consider broadening searches or adding sources.",
+                    today, floor, cap)
+    return total
+
+
+def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None, source=None,
+        warn_floor: bool = True) -> dict:
     d = cfg.discovery
     cap = int(limit or d["max_jobs_per_day"])
     floor = int(d["min_jobs_per_day"])
@@ -50,14 +70,12 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
     summary = {"inserted": 0, "seen": 0, "remaining_before": 0, "blocked": None, "page_loads": 0}
 
     with db.session(cfg.database) as conn:
-        already = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone), source_name)
+        already = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))  # all sources share the cap
         remaining = max(0, cap - already)
         summary["remaining_before"] = remaining
         if remaining == 0:
             log.info("Daily cap of %d reached (%d saved today); nothing to do.", cap, already)
             return summary
-        if not cfg.searches:
-            raise SystemExit("No [[discovery.searches]] configured.")
         until = _cooldown_until(conn, source_name)
         if until and datetime.now(timezone.utc) < until:
             summary["blocked"] = f"Cooling down after a block until {until.isoformat()}."
@@ -68,13 +86,19 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
             log.info("Page-load budget of %d used up today; nothing to do.", page_budget)
             return summary
 
+        uses_searches = getattr(source, "uses_searches", True) if source else source_name != "boards"
+        searches = cfg.searches if uses_searches else [Search("", "")]  # boards filter on their own settings
+        if not searches:
+            raise SystemExit("No [[discovery.searches]] configured.")
+
         run_id = conn.execute("INSERT INTO scrape_runs (source, started_at) VALUES (?, ?)", (source_name, db.utcnow())).lastrowid
         conn.commit()
         src = source or make_source(source_name, d, cfg.base)
+        db_source = getattr(src, "name", source_name)
         if hasattr(src, "max_page_loads"):
             src.max_page_loads = pages_left
         known = lambda ext_id: conn.execute(  # noqa: E731
-            "SELECT 1 FROM jobs WHERE source=? AND external_id=?", (source_name, ext_id)).fetchone() is not None
+            "SELECT 1 FROM jobs WHERE source=? AND external_id=?", (db_source, ext_id)).fetchone() is not None
         error = None
         def run_search(s, want: int) -> int:
             got = 0
@@ -97,7 +121,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
             # that returns fewer than it was asked for has run out of new postings;
             # its shortfall is re-split over the searches that still have some,
             # round after round, until the quota is met or every search is out.
-            active = list(range(len(cfg.searches)))
+            active = list(range(len(searches)))
             while active and summary["inserted"] < remaining:
                 shares = split_quota(remaining - summary["inserted"], len(active))
                 still_active = []
@@ -105,11 +129,11 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
                     if want == 0:
                         still_active.append(i)
                         continue
-                    got = run_search(cfg.searches[i], want)
+                    got = run_search(searches[i], want)
                     if got >= want:
                         still_active.append(i)
                     else:
-                        log.info("Search %r ran out of new postings (%d of %d).", cfg.searches[i].keywords, got, want)
+                        log.info("Search %r ran out of new postings (%d of %d).", searches[i].keywords, got, want)
                 active = still_active
         except PageBudgetExhausted as e:
             log.info("%s", e)
@@ -131,7 +155,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
                          (db.utcnow(), summary["seen"], summary["inserted"], summary["page_loads"], error, run_id))
             conn.commit()
 
-    if already + summary["inserted"] < floor and not summary["blocked"]:
+    if warn_floor and already + summary["inserted"] < floor and not summary["blocked"]:
         log.warning("Only %d new jobs today (target %d-%d). Consider broadening searches.",
                     already + summary["inserted"], floor, cap)
     return summary

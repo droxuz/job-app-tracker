@@ -24,4 +24,19 @@ def make_source(name: str, discovery_cfg: dict, base_path=None):
             browser_executable=discovery_cfg["browser_executable"] or os.environ.get("PLAYWRIGHT_CHROMIUM") or None,
             signin_retry_minutes=discovery_cfg["signin_retry_minutes"],
         )
+    if name.startswith("jobspy:"):
+        from ..config import JOBSPY_DEFAULTS
+        from .jobspy_source import JobSpySource
+
+        js = {**JOBSPY_DEFAULTS, **discovery_cfg.get("jobspy", {})}
+        return JobSpySource(name.split(":", 1)[1], country=js["country"], distance_miles=js["distance_miles"],
+                            fetch_description=js["fetch_description"])
+    if name == "boards":
+        from ..config import BOARDS_DEFAULTS
+        from .boards import BoardsSource
+
+        b = {**BOARDS_DEFAULTS, **discovery_cfg.get("boards", {})}
+        return BoardsSource(discovery_cfg.get("companies", []), title_keywords=b["title_keywords"],
+                            locations=b["locations"], delay_seconds=discovery_cfg["delay_seconds"],
+                            timeout_seconds=discovery_cfg["page_timeout_seconds"])
     raise ValueError(f"unknown source {name!r}")
