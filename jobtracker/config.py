@@ -31,8 +31,8 @@ GMAIL_DEFAULTS = {
     "max_messages": 500,
     # Gmail limits API cost per user per minute. Each message fetch is paced to stay
     # under it, and rate-limit errors are retried with exponential backoff.
-    "requests_per_second": 4,
-    "max_retries": 8,
+    "requests_per_second": 1,
+    "max_retries": 5,
 }
 
 WEB_DEFAULTS = {"host": "127.0.0.1", "port": 8000}
@@ -75,6 +75,9 @@ def load(path: str | os.PathLike | None = None) -> Config:
         path = ROOT / "config.example.toml"
     with open(path, "rb") as f:
         raw = tomllib.load(f)
+    unknown = set(raw) - {"database", "timezone", "discovery", "gmail", "web"}
+    if unknown:
+        raise ValueError(f"Unknown top-level setting(s) in {path.name}: {', '.join(sorted(unknown))}")
     base = path.resolve().parent
     disc = dict(raw.get("discovery", {}))
     searches = [Search(**s) for s in disc.pop("searches", [])]

@@ -81,8 +81,8 @@ def test_rate_limit_waits_and_retries(cfg, monkeypatch):
 def test_interrupted_sync_resumes_without_refetching(cfg, monkeypatch):
     fake = FakeGmail(MSGS, fail_on="3", fail_times=99)   # quota never recovers during this run
     monkeypatch.setattr(sync, "_service", lambda c: fake)
-    with pytest.raises(HttpError):
-        sync.sync_gmail(cfg, batch_size=1)
+    stats = sync.sync_gmail(cfg, batch_size=1)
+    assert stats["stopped_early"] and stats["remaining"] == 1   # stops cleanly instead of crashing
     with db.session(cfg.database) as conn:
         assert db.get_state(conn, "gmail_last_sync") is None   # next run still uses the long lookback
         assert conn.execute("SELECT COUNT(*) FROM processed_emails").fetchone()[0] == 2
@@ -96,3 +96,23 @@ def test_interrupted_sync_resumes_without_refetching(cfg, monkeypatch):
     monkeypatch.setattr(sync, "_service", lambda c: fake3)
     sync.sync_gmail(cfg)
     assert fake3.gets == []                              # nothing new: no fetches at all
+
+
+def test_pace_halves_on_each_rate_limit(cfg, monkeypatch):
+    fake = FakeGmail(MSGS, fail_on="2", fail_times=2)
+    monkeypatch.setattr(sync, "_service", lambda c: fake)
+    seen = []
+    orig = sync._Pacer.slow_down
+    monkeypatch.setattr(sync._Pacer, "slow_down", lambda self: (orig(self), seen.append(self.per_second)))
+    cfg.gmail["requests_per_second"] = 2
+    stats = sync.sync_gmail(cfg)
+    assert seen == [1.0, 0.5] and "stopped_early" not in stats
+
+
+def test_unknown_top_level_key_rejected(tmp_path):
+    from jobtracker.config import load
+
+    p = tmp_path / "config.toml"
+    p.write_text('timzone = "America/Toronto"\n')
+    with pytest.raises(ValueError, match="timzone"):
+        load(p)

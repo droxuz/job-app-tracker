@@ -155,12 +155,28 @@ def _body_from_payload(payload: dict) -> str:
     return html_to_text("\n".join(htm))
 
 
+class QuotaExhausted(RuntimeError):
+    """Gmail kept refusing requests even after long waits. Progress so far is saved."""
+
+
 class _Pacer:
-    """Spaces API calls out so a sync stays under Gmail's per-user, per-minute quota."""
+    """Spaces API calls out so a sync stays under Gmail's per-user, per-minute quota.
+
+    Each time Gmail still says "rate limit exceeded", the pace is halved for the rest
+    of the run, so the sync settles at whatever rate this Google Cloud project allows.
+    """
 
     def __init__(self, per_second: float):
-        self.gap = 1.0 / per_second if per_second > 0 else 0.0
+        self.per_second = per_second
         self.last = 0.0
+
+    @property
+    def gap(self) -> float:
+        return 1.0 / self.per_second if self.per_second > 0 else 0.0
+
+    def slow_down(self) -> None:
+        if self.per_second > 0:
+            self.per_second = max(self.per_second / 2, 0.05)  # never slower than 1 request / 20s
 
     def wait(self):
         delay = self.last + self.gap - time.monotonic()
@@ -169,22 +185,33 @@ class _Pacer:
         self.last = time.monotonic()
 
 
-def _execute(request, pacer: _Pacer, retries: int):
-    """Run a Gmail request. The client library retries 429 / 403 rateLimitExceeded / 5xx
-    itself with exponential backoff (num_retries). If it still fails, wait a full minute
-    for the quota window to reset and try once more before giving up."""
+def _is_rate_limit(e) -> bool:
+    return e.resp.status in (403, 429) and b"ateLimitExceeded" in (e.content or b"")
+
+
+def _execute(request, pacer: _Pacer, retries: int, cooldowns: tuple[int, ...] = (60, 120, 240, 480)):
+    """Run a Gmail request.
+
+    The client library first retries 429 / 403 rateLimitExceeded / 5xx with short
+    exponential backoff (num_retries). If Gmail still refuses, the per-minute quota is
+    used up: halve the pace, wait for the window to reset (1, 2, 4, then 8 minutes), and
+    try again. After that, raise QuotaExhausted so the caller can stop cleanly.
+    """
     from googleapiclient.errors import HttpError
 
-    pacer.wait()
-    try:
-        return request.execute(num_retries=retries)
-    except HttpError as e:
-        if e.resp.status in (403, 429) and b"ateLimitExceeded" in (e.content or b""):
-            log.warning("Gmail rate limit still hit after retries; waiting 60s for the quota to reset")
-            time.sleep(60)
-            pacer.wait()
+    for wait_s in (*cooldowns, None):
+        pacer.wait()
+        try:
             return request.execute(num_retries=retries)
-        raise
+        except HttpError as e:
+            if not _is_rate_limit(e):
+                raise
+            if wait_s is None:
+                raise QuotaExhausted(str(e)) from e
+            pacer.slow_down()
+            log.warning("Gmail quota hit; waiting %ds, then continuing at %.2f requests/s",
+                        wait_s, pacer.per_second)
+            time.sleep(wait_s)
 
 
 def list_message_ids(service, query: str, max_messages: int, pacer: _Pacer, retries: int) -> list[str]:
@@ -232,15 +259,34 @@ def sync_gmail(cfg, *, full: bool = False, batch_size: int = 25) -> dict:
         query = f"({g['query']}) newer_than:{lookback}"
         service = _service(cfg)
         log.info("Gmail query: %s", query)
-        ids = list_message_ids(service, query, int(g["max_messages"]), pacer, retries)
+        try:
+            ids = list_message_ids(service, query, int(g["max_messages"]), pacer, retries)
+        except QuotaExhausted:
+            log.warning("Gmail quota exhausted before any messages could be listed; try again later.")
+            return {**totals, "stopped_early": True}
         new_ids = [i for i in reversed(ids) if not already_processed(conn, i)]  # oldest first
         totals["duplicates"] = len(ids) - len(new_ids)
         log.info("%d matching messages, %d new to fetch", len(ids), len(new_ids))
-        for start in range(0, len(new_ids), batch_size):
-            batch = [fetch_message(service, i, pacer, retries) for i in new_ids[start:start + batch_size]]
-            for k, v in import_messages(conn, batch).items():
-                totals[k] += v
-            conn.commit()
-            log.info("Processed %d/%d", min(start + batch_size, len(new_ids)), len(new_ids))
+        done = 0
+        try:
+            for start in range(0, len(new_ids), batch_size):
+                batch = []
+                try:
+                    for i in new_ids[start:start + batch_size]:
+                        batch.append(fetch_message(service, i, pacer, retries))
+                finally:
+                    # Save whatever was fetched, even if the quota ran out mid-batch.
+                    for k, v in import_messages(conn, batch).items():
+                        totals[k] += v
+                    conn.commit()
+                    done += len(batch)
+                log.info("Processed %d/%d", done, len(new_ids))
+        except QuotaExhausted:
+            totals["stopped_early"] = True
+            totals["remaining"] = len(new_ids) - done
+            log.warning("Gmail quota still exhausted after waiting. Saved %d of %d; run gmail-sync again "
+                        "later and it will continue from there. If this keeps happening, lower "
+                        "[gmail] requests_per_second in config.toml.", done, len(new_ids))
+            return totals
         db.set_state(conn, "gmail_last_sync", db.utcnow())
     return totals
