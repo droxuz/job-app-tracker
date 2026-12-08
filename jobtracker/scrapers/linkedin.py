@@ -229,7 +229,7 @@ def _check_blocked(page, response=None) -> None:
         raise SignInWall(f"LinkedIn showed a sign-in page instead of results ({url}).")
     # 429 is a rate limit; 999 is LinkedIn's own "request denied" for suspected bots.
     if response is not None and response.status in (429, 999):
-        raise SourceBlocked(f"LinkedIn answered HTTP {response.status} (rate limited). Stopping for today.")
+        raise SourceBlocked(f"LinkedIn answered HTTP {response.status} (rate limited). Stopping.")
 
 
 class LinkedInSource:
@@ -359,7 +359,7 @@ class LinkedInSource:
         finally:
             page.close()
         if d.get("blocked"):
-            raise SourceBlocked("LinkedIn showed a security check. Stopping for today.")
+            raise SourceBlocked("LinkedIn showed a security check. Stopping.")
         return merge_card_and_detail(card, d, keywords)
 
 

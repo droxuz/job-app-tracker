@@ -30,7 +30,7 @@ def _cooldown_until(conn, source_name: str) -> datetime | None:
 
 
 def _start_cooldown(conn, source_name: str, base_hours: float) -> datetime:
-    """Back off after a block: base_hours, then twice that if blocked again on the next try, up to a day."""
+    """Back off after a block: base_hours, then twice that if blocked again on the next try, up to 24h (or base_hours if larger)."""
     key = f"block_streak:{source_name}"
     streak = int(db.get_state(conn, key) or 0) + 1
     hours = min(base_hours * 2 ** (streak - 1), max(base_hours, 24))
