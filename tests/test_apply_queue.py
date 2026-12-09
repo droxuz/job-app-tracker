@@ -96,3 +96,21 @@ def test_daily_runs_gmail_first_and_evening_only_gmail(tmp_path, monkeypatch):
     order.clear()
     assert cli.main(["--config", str(cfgfile), "daily", "--evening"]) == 0
     assert order == ["gmail"]
+
+
+def test_queue_not_written_when_gmail_sync_fails(tmp_path, monkeypatch):
+    import jobtracker.__main__ as cli
+    import jobtracker.gmail.sync as gsync
+
+    def boom(cfg):
+        raise RuntimeError("token expired")
+
+    monkeypatch.setattr(gsync, "sync_gmail", boom)
+    monkeypatch.setattr(discovery, "run_all", lambda cfg: {})
+    cfgfile = tmp_path / "config.toml"
+    cfgfile.write_text(f'database = "{(tmp_path / "t.db").as_posix()}"\n')
+    assert cli.main(["--config", str(cfgfile), "daily"]) == 1
+    assert not (tmp_path / "apply_queue.md").exists()
+    monkeypatch.setattr(gsync, "sync_gmail", lambda cfg: {"stopped_early": True})
+    cli.main(["--config", str(cfgfile), "daily"])
+    assert not (tmp_path / "apply_queue.md").exists()

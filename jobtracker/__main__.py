@@ -105,9 +105,18 @@ def main(argv=None) -> int:
         if not args.evening:
             steps += [("discover", lambda: discovery.run_all(cfg)), ("apply-queue", write_queue)]
         rc = 0
+        gmail_ok = False
         for name, fn in steps:
+            if name == "apply-queue" and not gmail_ok:
+                # Without a fresh Gmail sync, yesterday's applications might not be known yet.
+                logging.warning("apply-queue skipped: Gmail sync didn't finish, so the queue could include "
+                                "postings you've already applied to. /apply syncs Gmail itself before it starts.")
+                continue
             try:
-                print(name, json.dumps(fn()))
+                result = fn()
+                print(name, json.dumps(result))
+                if name == "gmail-sync":
+                    gmail_ok = not (result or {}).get("stopped_early")
             except SystemExit as ex:  # missing config for one half shouldn't stop the other
                 logging.error("%s skipped: %s", name, ex)
                 rc = 1
