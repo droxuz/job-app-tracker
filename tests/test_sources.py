@@ -184,3 +184,88 @@ def test_config_sources_and_companies(tmp_path):
     p.write_text('[[discovery.companies]]\nname = "X"\nats = "taleo"\nslug = "x"\n')
     with pytest.raises(ValueError, match="ats"):
         load(p)
+
+
+def test_board_links_are_recognised():
+    from jobtracker.scrapers.boards import detect_board, normalise_company
+
+    assert detect_board("https://job-boards.greenhouse.io/acme/jobs/4012345") == ("greenhouse", "acme")
+    assert detect_board("boards.greenhouse.io/embed/job_board?for=acme") == ("greenhouse", "acme")
+    assert detect_board("https://jobs.lever.co/beta/9f1c-uuid") == ("lever", "beta")
+    assert detect_board("https://jobs.ashbyhq.com/gamma/abc-123/application") == ("ashby", "gamma")
+    assert detect_board("https://td.wd3.myworkdayjobs.com/en-US/TD_Bank_Careers/job/Toronto/Dev_R1") == (
+        "workday", "https://td.wd3.myworkdayjobs.com/TD_Bank_Careers")
+    with pytest.raises(ValueError, match="greenhouse.io"):
+        detect_board("https://careers.example.com/jobs/123")
+    c = normalise_company({"url": "https://jobs.lever.co/beta/9f1c"})
+    assert c == {"url": "https://jobs.lever.co/beta/9f1c", "ats": "lever", "slug": "beta", "name": "beta"}
+    assert normalise_company({"name": "TD", "url": "https://td.wd3.myworkdayjobs.com/en-US/TD_Bank_Careers"})[
+        "url"] == "https://td.wd3.myworkdayjobs.com/TD_Bank_Careers"
+
+
+def test_same_posting_from_two_sites_is_saved_once(tmp_path):
+    from jobtracker.scrapers.base import JobPosting
+
+    def posting(source, ext, company, title, location="Toronto, ON", **kw):
+        return JobPosting(source, ext, title, company, location=location, posted_at=RECENT, **kw)
+
+    class ListSource:
+        def __init__(self, name, jobs):
+            self.name, self.jobs = name, jobs
+
+        def search(self, keywords, location, *, max_age_days, limit, seen, **kw):
+            yield from (j for j in self.jobs if not seen(j.external_id))
+
+        def close(self):
+            pass
+
+    c = Config(base=tmp_path, database=tmp_path / "t.db", discovery={**DISCOVERY_DEFAULTS, "max_jobs_per_day": 10},
+               searches=[Search("dev", "Toronto")], gmail=dict(GMAIL_DEFAULTS), web=dict(WEB_DEFAULTS))
+    discovery.run(c, source=ListSource("boards", [
+        posting("boards", "gh:1", "Sun Life", "Software Developer Intern (Summer 2027)"),
+        posting("boards", "gh:2", "Sun Life", "Software Engineer I")]))
+    li = ListSource("linkedin", [
+        posting("linkedin", "401", "Sunlife", "Software Developer Intern - Summer", hiring_manager="Pat Lee"),
+        posting("linkedin", "402", "Sun Life", "Software Engineer II"),              # different job
+        posting("linkedin", "403", "Sun Life", "Software Engineer I", location="Waterloo, ON"),  # other city
+    ])
+    s = discovery.run(c, source=li)
+    assert s["duplicates"] == 1 and s["inserted"] == 2
+    with db.session(c.database) as conn:
+        assert conn.execute("SELECT hiring_manager FROM jobs WHERE external_id='gh:1'").fetchone()[0] == "Pat Lee"
+        assert db.job_known(conn, "linkedin", "401")
+    again = discovery.run(c, source=li)
+    assert again["seen"] == 0  # the copy isn't looked at again
+
+
+def test_copies_dont_use_up_a_search(tmp_path):
+    from jobtracker.scrapers.base import JobPosting
+
+    class Src:
+        name = "linkedin"
+
+        def __init__(self, jobs):
+            self.jobs = jobs
+
+        def search(self, keywords, location, *, max_age_days, limit, seen, **kw):
+            n = 0
+            for j in self.jobs:
+                if n >= limit:
+                    return
+                if not seen(j.external_id):
+                    n += 1
+                    yield j
+
+        def close(self):
+            pass
+
+    c = Config(base=tmp_path, database=tmp_path / "t.db", discovery={**DISCOVERY_DEFAULTS, "max_jobs_per_day": 3},
+               searches=[Search("dev", "Toronto")], gmail=dict(GMAIL_DEFAULTS), web=dict(WEB_DEFAULTS))
+    with db.session(c.database) as conn:  # one job saved from a company board today; 2 left of the cap
+        db.upsert_job(conn, JobPosting("boards", "gh:1", "Developer", "Acme", location="Toronto").to_row())
+        conn.commit()
+    jobs = [JobPosting("linkedin", "1", "Developer", "Acme", location="Toronto", posted_at=RECENT),
+            JobPosting("linkedin", "2", "Analyst", "Acme", location="Toronto", posted_at=RECENT),
+            JobPosting("linkedin", "3", "Tester", "Acme", location="Toronto", posted_at=RECENT)]
+    s = discovery.run(c, source=Src(jobs))
+    assert s["duplicates"] == 1 and s["inserted"] == 2

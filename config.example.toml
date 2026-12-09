@@ -54,21 +54,21 @@ fetch_description = true
 
 # Company career boards. Greenhouse, Lever and Ashby publish each company's openings as a
 # public feed; Workday career sites load theirs from a JSON endpoint on the company site.
-# slug = the name in the board's address (boards.greenhouse.io/<slug>, jobs.lever.co/<slug>,
-# jobs.ashbyhq.com/<slug>). For Workday, paste the careers site address as url.
+# No sign-in. For each company, open any job on its careers page and paste the link if it is
+# on greenhouse.io, lever.co, ashbyhq.com or myworkdayjobs.com. The board type is worked out.
 [discovery.boards]
 title_keywords = ["software", "developer", "engineer", "data", "intern", "co-op"]  # any of these in the title
 locations = ["toronto", "ontario", "canada", "remote"]                            # any of these in the location
 
 # [[discovery.companies]]
-# name = "Example Co"
-# ats = "greenhouse"        # greenhouse | lever | ashby | workday
-# slug = "exampleco"
+# name = "Example Co"       # optional
+# url = "https://job-boards.greenhouse.io/exampleco/jobs/4012345"
 #
 # [[discovery.companies]]
 # name = "Example Bank"
-# ats = "workday"
-# url = "https://examplebank.wd3.myworkdayjobs.com/Careers"
+# url = "https://examplebank.wd3.myworkdayjobs.com/en-US/Careers/job/Toronto/Developer_R123"
+#
+# (or set ats = "greenhouse" | "lever" | "ashby" | "workday" and slug = "exampleco" yourself)
 
 [gmail]
 # OAuth client file from Google Cloud Console (Desktop app). See README.
