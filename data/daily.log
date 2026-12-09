@@ -1,0 +1,5 @@
+=== 2026-12-09T11:31:19-05:00 evening ===
+11:31:20 INFO    Gmail query: ((subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions) after:1796655790
+11:31:20 INFO    5 matching messages, 1 new to fetch
+11:31:21 INFO    Processed 1/1
+gmail-sync {"messages": 1, "matched": 0, "created": 0, "updated": 0, "skipped": 1, "duplicates": 4}
