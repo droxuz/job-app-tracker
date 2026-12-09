@@ -143,7 +143,9 @@ def connect(path: str | Path) -> sqlite3.Connection:
 # existing table alone, so older databases get them here.
 _ADDED_COLUMNS = {
     "jobs": ["company_url TEXT", "workplace_type TEXT", "salary TEXT", "applicants INTEGER", "apply_type TEXT",
-             "industries TEXT", "job_function TEXT", "insights TEXT"],
+             "industries TEXT", "job_function TEXT", "insights TEXT",
+             # apply flow: NULL (in the queue) | prepared | skipped | applied
+             "apply_state TEXT", "apply_note TEXT", "resume_path TEXT", "apply_updated_at TEXT"],
     "scrape_runs": ["page_loads INTEGER DEFAULT 0"],
 }
 
