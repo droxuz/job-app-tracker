@@ -37,7 +37,20 @@ def main(argv=None) -> int:
     i = sub.add_parser("import-emails")
     i.add_argument("file", help="JSON list of {id, from, subject, date, body|snippet}")
 
-    sub.add_parser("daily")
+    dl = sub.add_parser("daily", help="morning run: gmail-sync, then discover, then write the apply queue")
+    dl.add_argument("--evening", action="store_true", help="evening run: gmail-sync only")
+
+    q = sub.add_parser("apply-queue", help="postings you haven't applied to yet")
+    q.add_argument("--limit", type=int, default=50)
+    q.add_argument("--max-age-days", type=int, default=14)
+    q.add_argument("--json", action="store_true", help="print JSON (what the /apply command reads)")
+    q.add_argument("--write", action="store_true", help="also write data/apply_queue.md and .json")
+
+    mk = sub.add_parser("mark", help="record what happened to a queued posting")
+    mk.add_argument("--job-id", type=int, required=True)
+    mk.add_argument("--state", choices=["prepared", "skipped", "applied"], required=True)
+    mk.add_argument("--note")
+    mk.add_argument("--resume", help="path of the tailored resume used")
     w = sub.add_parser("web")
     w.add_argument("--host")
     w.add_argument("--port", type=int)
@@ -81,10 +94,29 @@ def main(argv=None) -> int:
         from . import discovery
         from .gmail.sync import sync_gmail
 
+        def write_queue():
+            from .apply import queue
+
+            with db.session(cfg.database) as conn:
+                return _write_queue(cfg, queue.build(conn))
+
+        # Gmail first, so applications sent since the last run are known before the queue is built.
+        steps = [("gmail-sync", lambda: sync_gmail(cfg))]
+        if not args.evening:
+            steps += [("discover", lambda: discovery.run_all(cfg)), ("apply-queue", write_queue)]
         rc = 0
-        for name, fn in (("discover", lambda: discovery.run_all(cfg)), ("gmail-sync", lambda: sync_gmail(cfg))):
+        gmail_ok = False
+        for name, fn in steps:
+            if name == "apply-queue" and not gmail_ok:
+                # Without a fresh Gmail sync, yesterday's applications might not be known yet.
+                logging.warning("apply-queue skipped: Gmail sync didn't finish, so the queue could include "
+                                "postings you've already applied to. /apply syncs Gmail itself before it starts.")
+                continue
             try:
-                print(name, json.dumps(fn()))
+                result = fn()
+                print(name, json.dumps(result))
+                if name == "gmail-sync":
+                    gmail_ok = not (result or {}).get("stopped_early")
             except SystemExit as ex:  # missing config for one half shouldn't stop the other
                 logging.error("%s skipped: %s", name, ex)
                 rc = 1
@@ -92,6 +124,20 @@ def main(argv=None) -> int:
                 logging.exception("%s failed", name)
                 rc = 1
         return rc
+    elif args.cmd == "apply-queue":
+        from .apply import queue
+
+        with db.session(cfg.database) as conn:
+            items = queue.build(conn, limit=args.limit, max_age_days=args.max_age_days)
+        if args.write:
+            _write_queue(cfg, items)
+        print(queue.dumps(items) if args.json else queue.to_markdown(items))
+    elif args.cmd == "mark":
+        from .apply import queue
+
+        with db.session(cfg.database) as conn:
+            queue.mark(conn, args.job_id, args.state, note=args.note, resume=args.resume)
+        print(f"job {args.job_id}: {args.state}")
     elif args.cmd == "web":
         from .web.app import create_app
 
@@ -122,6 +168,16 @@ def main(argv=None) -> int:
             r = apply_to_job(conn, args.job_id, profile={}, submit=args.submit)
         print(r)
     return 0
+
+
+def _write_queue(cfg, items) -> dict:
+    from .apply import queue
+
+    out = cfg.database.parent
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "apply_queue.md").write_text(queue.to_markdown(items), encoding="utf-8")
+    (out / "apply_queue.json").write_text(queue.dumps(items), encoding="utf-8")
+    return {"queued": len(items), "file": str(out / "apply_queue.md")}
 
 
 if __name__ == "__main__":

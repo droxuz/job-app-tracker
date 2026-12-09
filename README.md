@@ -80,12 +80,16 @@ How statuses move:
 
 You can also feed emails from another source with `python -m jobtracker import-emails messages.json`, where the file holds a list of `{id, from, subject, date, body}`.
 
-### 3. Run it every day
+### 3. Run it twice a day
+
+* **Morning** (`python -m jobtracker daily`): Gmail sync first, so anything you applied to yesterday is known; then discovery; then the apply queue is written to `data/apply_queue.md`.
+* **Evening** (`python -m jobtracker daily --evening`): Gmail sync only, to pick up the day's replies.
 
 ```powershell
-.\scripts\register_task.ps1 -Time "09:00"     # Windows Task Scheduler
+.\scripts\register_task.ps1 -Morning "06:00" -Evening "18:00"                    # Windows, code checked out in Windows
+.\scripts\register_task.ps1 -Wsl "/home/you/job-app-tracker"                      # Windows, code checked out in WSL
 ```
-On macOS/Linux, use the cron line in `scripts/run_daily.sh`. Each run does `discover` and then `gmail-sync`, and logs to `data/daily.log`.
+On macOS/Linux use the two cron lines at the top of `scripts/run_daily.sh`. Both runs log to `data/daily.log`. On WSL, cron only runs while WSL is up, so the Task Scheduler route with `-Wsl` is more reliable.
 
 ### 4. Web app
 
@@ -107,9 +111,26 @@ docker compose up -d              # http://localhost:3000  (anonymous viewing on
 ```
 The datasource and the **Job Tracker** dashboard load automatically. Panels: tracked/applied/response rate/interviews/offers, applications per week, current status, a funnel, jobs discovered per day (intern vs full-time), internship share, locations, a filterable applications table, recent status changes, newest jobs, and scraper runs. To change panels, edit `grafana/build_dashboard.py` and run it again.
 
-### Auto-apply (later)
+### 6. Applying with Claude (you press submit)
 
-`jobtracker/apply/__init__.py` defines an `Applier` protocol and `apply_to_job()`, which records an `applied` event when an applier reports a submission. `python -m jobtracker apply --job-id N` is wired up already. No applier is registered, and nothing is ever submitted without `--submit`.
+1. Put your resume in `resumes/` as `base.md` (plus `base.pdf`), and copy `resumes/profile.example.md` to `resumes/profile.md` and fill it in. The folder is git-ignored. See `resumes/README.md`.
+2. After the morning run, open the repo in Claude Code (CLI or the desktop app's Code tab) with a browser connected, and run:
+   ```
+   /apply 10
+   ```
+   The command lives in `.claude/commands/apply.md`. For each posting in the apply queue, Claude opens the posting, writes a tailored resume to `resumes/tailored/` by rewording and reordering what's in your base resume (never adding to it), fills in the form from `profile.md`, and **stops on the final review page**. It never submits, signs in, creates accounts or solves captchas, and it leaves any question your profile doesn't answer blank. Then it gives you a table of tabs to review and anything that needs you.
+3. Submit the ones you're happy with. The confirmation email marks the application as applied at the next Gmail sync, or run `python -m jobtracker mark --job-id N --state applied` right away.
+
+The queue is every discovered posting from the last 14 days that isn't marked `prepared`, `skipped` or `applied`, and has no application for the same company and role at "applied" or later (Gmail sync is what records those). A different role at a company you've already applied to stays in the queue, marked "applied here before". `python -m jobtracker apply-queue` prints it any time.
+
+**Volume.** For 50 to 100 postings a day, raise `max_jobs_per_day` and keep LinkedIn's share small with `source_caps`, so most of the volume comes from Indeed and your company boards:
+```toml
+max_jobs_per_day = 60
+source_caps = { linkedin = 10, "jobspy:linkedin" = 10 }
+```
+LinkedIn jobs count together whichever of the two found them.
+
+`jobtracker/apply/__init__.py` still has the `Applier` hook for scripted appliers. None is registered.
 
 ## Configuration
 

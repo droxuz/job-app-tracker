@@ -8,3 +8,8 @@ secrets/*
 !secrets/.gitkeep
 *.xlsx
 .pytest_cache/
+data/apply_queue.*
+# Resumes and personal answers stay on your machine
+resumes/*
+!resumes/README.md
+!resumes/profile.example.md

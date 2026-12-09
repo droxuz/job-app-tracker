@@ -15,6 +15,10 @@ DISCOVERY_DEFAULTS = {
     # "linkedin" (built-in scraper), "jobspy:indeed", "jobspy:linkedin", ... (python-jobspy),
     # "boards" (the [[discovery.companies]] career boards).
     "sources": ["linkedin"],
+    # Optional per-source daily caps inside max_jobs_per_day, e.g. keep LinkedIn low while
+    # Indeed and company boards bring the volume: { linkedin = 10, "jobspy:linkedin" = 10 }.
+    # LinkedIn jobs count together whichever of the two found them.
+    "source_caps": {},
     "max_jobs_per_day": 10,
     "min_jobs_per_day": 5,
     "max_age_days": 7,
@@ -119,7 +123,7 @@ def load(path: str | os.PathLike | None = None) -> Config:
     companies = [normalise_company(c) for c in disc.pop("companies", [])]
     disc = _merge("discovery", disc, DISCOVERY_DEFAULTS, path.name)
     disc.update(jobspy=jobspy, boards=boards, companies=companies)
-    for s in disc["sources"]:
+    for s in [*disc["sources"], *disc["source_caps"]]:
         if s not in ("linkedin", "boards") and not s.startswith("jobspy:"):
             raise ValueError(f"Unknown discovery source {s!r}: use linkedin, boards or jobspy:<site>")
     for c in companies:

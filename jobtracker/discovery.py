@@ -44,11 +44,12 @@ def run_all(cfg: Config, *, limit: int | None = None) -> dict:
     """Run each configured source in order until the day's cap is met. Sources share the cap;
     one that is blocked or cooling down is skipped and the next one carries on."""
     per_source = {}
+    cap_total = int(limit or cfg.discovery["max_jobs_per_day"])
     for name in cfg.discovery["sources"]:
-        s = run(cfg, source_name=name, limit=limit, warn_floor=False)
-        per_source[name] = s
-        if s["remaining_before"] - s["inserted"] <= 0 and not s["blocked"]:
-            break
+        per_source[name] = run(cfg, source_name=name, limit=limit, warn_floor=False)
+        with db.session(cfg.database) as conn:
+            if db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone)) >= cap_total:
+                break
     total = {"inserted": sum(s["inserted"] for s in per_source.values()), "sources": per_source}
     with db.session(cfg.database) as conn:
         today = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))
@@ -72,9 +73,13 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
     with db.session(cfg.database) as conn:
         already = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))  # all sources share the cap
         remaining = max(0, cap - already)
+        source_cap = d.get("source_caps", {}).get(source_name)
+        if source_cap is not None:  # e.g. keep LinkedIn's share small
+            mine = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone), source_name.split(":")[-1])
+            remaining = min(remaining, max(0, int(source_cap) - mine))
         summary["remaining_before"] = remaining
         if remaining == 0:
-            log.info("Daily cap of %d reached (%d saved today); nothing to do.", cap, already)
+            log.info("Daily cap reached for %s (%d saved today in total); nothing to do.", source_name, already)
             return summary
         until = _cooldown_until(conn, source_name)
         if until and datetime.now(timezone.utc) < until:

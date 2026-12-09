@@ -14,6 +14,9 @@ sources = ["linkedin"]
 # Hard daily cap across all searches and sources. The scraper stops once this many new jobs
 # have been saved today (local time). Keep it small: LinkedIn rate-limits bots.
 max_jobs_per_day = 10
+# Optional caps per source inside that, e.g. 50-100 a day mostly from Indeed and company
+# boards with LinkedIn kept low:  max_jobs_per_day = 60  and
+# source_caps = { linkedin = 10, "jobspy:linkedin" = 10 }
 min_jobs_per_day = 5          # informational; the run logs a warning if it finds fewer
 max_age_days = 7              # only keep postings from the last week
 headless = true
