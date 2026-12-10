@@ -48,7 +48,8 @@ def main(argv=None) -> int:
 
     mk = sub.add_parser("mark", help="record what happened to a queued posting")
     mk.add_argument("--job-id", type=int, required=True)
-    mk.add_argument("--state", choices=["prepared", "skipped", "applied"], required=True)
+    mk.add_argument("--state", choices=["prepared", "handoff", "skipped", "applied"], required=True,
+                    help="handoff = resume tailored, you fill in the form (LinkedIn Easy Apply)")
     mk.add_argument("--note")
     mk.add_argument("--resume", help="path of the tailored resume used")
     w = sub.add_parser("web")

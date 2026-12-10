@@ -2,7 +2,8 @@
 
 A job leaves the queue when
   * it's marked prepared (Claude filled the form and is waiting for you to submit),
-    skipped (closed, not a fit, needs something Claude can't do), or applied; or
+    handoff (Claude tailored the resume but you fill in the form, e.g. LinkedIn Easy
+    Apply), skipped (closed, not a fit, needs something Claude can't do), or applied; or
   * an application for the same company and role is already at "applied" or
     further, which is what Gmail sync records from the confirmation emails.
 Run gmail-sync before building the queue so applications you sent yesterday by
@@ -15,8 +16,15 @@ from datetime import datetime, timedelta, timezone
 
 from .. import db
 
-STATES = ("prepared", "skipped", "applied")
+STATES = ("prepared", "handoff", "skipped", "applied")
 NEEDS_ACCOUNT = ("myworkdayjobs.com", "taleo.net", "successfactors", "icims.com", "oraclecloud.com")
+
+
+def linkedin_handoff(url: str, apply_type: str | None) -> bool:
+    """A posting whose form would be filled inside LinkedIn while you're signed in (Easy Apply).
+    LinkedIn's terms forbid automating your account, so /apply hands these to you. A LinkedIn
+    posting that sends you to the company's own site ("offsite") is filled in as usual."""
+    return "linkedin.com" in (url or "") and apply_type != "offsite"
 
 
 def _sent(conn, company: str):
@@ -52,6 +60,7 @@ def build(conn, *, limit: int = 50, max_age_days: int = 14) -> list[dict]:
             "url": url, "source": j["source"], "posted_at": j["posted_at"], "internship": bool(j["is_internship"]),
             "employment_type": j["employment_type"], "apply_type": j["apply_type"],
             "needs_account": any(s in url for s in NEEDS_ACCOUNT),
+            "linkedin_handoff": linkedin_handoff(url, j["apply_type"]),
             "applied_there_before": sorted({a["title"] or "(role not known)" for a in _sent(conn, j["company"])}),
             "description": (j["description"] or "")[:4000],
         })
@@ -66,6 +75,7 @@ def to_markdown(queue: list[dict]) -> str:
     for q in queue:
         notes = ", ".join(x for x in ("internship" if q["internship"] else "",
                                        "needs an account" if q["needs_account"] else "",
+                                       "LinkedIn: you fill the form" if q["linkedin_handoff"] else "",
                                        "applied here before" if q["applied_there_before"] else "") if x)
         lines.append(f"| {q['job_id']} | {q['company']} | [{q['title']}]({q['url']}) | {q['location'] or ''} | "
                      f"{(q['posted_at'] or '')[:10]} | {notes} |")

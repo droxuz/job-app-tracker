@@ -50,6 +50,27 @@ def test_needs_account_flag(tmp_path):
         assert queue.build(conn)[0]["needs_account"]
 
 
+def test_linkedin_easy_apply_is_handed_off(tmp_path):
+    with db.session(tmp_path / "t.db") as conn:
+        easy, _ = db.upsert_job(conn, JobPosting("linkedin", "1", "Data Intern", "RBC", posted_at=RECENT,
+                                                 url="https://www.linkedin.com/jobs/view/1",
+                                                 apply_type="easy_apply").to_row())
+        unknown, _ = db.upsert_job(conn, JobPosting("jobspy:linkedin", "2", "Dev Intern", "Bell", posted_at=RECENT,
+                                                    url="https://www.linkedin.com/jobs/view/2").to_row())
+        offsite, _ = db.upsert_job(conn, JobPosting("linkedin", "3", "QA Intern", "CIBC", posted_at=RECENT,
+                                                    url="https://www.linkedin.com/jobs/view/3",
+                                                    apply_type="offsite").to_row())
+        board, _ = db.upsert_job(conn, JobPosting("boards", "4", "SWE Intern", "Wealthsimple", posted_at=RECENT,
+                                                  url="https://jobs.ashbyhq.com/ws/4", apply_type="offsite").to_row())
+        flags = {q["job_id"]: q["linkedin_handoff"] for q in queue.build(conn)}
+        assert flags == {easy: True, unknown: True, offsite: False, board: False}
+        assert "LinkedIn: you fill the form" in queue.to_markdown(queue.build(conn))
+
+        queue.mark(conn, easy, "handoff", resume="resumes/tailored/1-rbc.tex", note="LinkedIn Easy Apply")
+        assert easy not in [q["job_id"] for q in queue.build(conn)]
+        assert conn.execute("SELECT COUNT(*) FROM applications WHERE job_id=?", (easy,)).fetchone()[0] == 0
+
+
 class Many:
     def __init__(self, name, n):
         self.name, self.n = name, n
