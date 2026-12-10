@@ -69,7 +69,7 @@ preferred) or `md` (Markdown). A `.pdf` with the same name is the untailored fal
      - **LaTeX:** copy the source and change only the text inside the existing commands
        (bullets, skills line, section order), never the preamble or layout macros. Build it
        from inside `resumes/` (so a template's `.cls` file is found) with
-       `pdflatex -interaction=nonstopmode -output-directory tailored tailored/<file>.tex`, then check that `pdfinfo <file>.pdf` says `Pages: 1`.
+       `pdflatex -interaction=nonstopmode -output-directory tailored tailored/<file>.tex`, then check that `pdfinfo tailored/<file>.pdf` says `Pages: 1`.
        If it's longer, drop the least relevant bullets and build again. If the build
        fails, fix your edit; if you can't, upload the untailored PDF and say so.
      - **Markdown:** if `pandoc` is installed, make a PDF next to it
