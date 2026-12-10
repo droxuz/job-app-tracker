@@ -53,8 +53,12 @@ def run_all(cfg: Config, *, limit: int | None = None) -> dict:
     total = {"inserted": sum(s["inserted"] for s in per_source.values()), "sources": per_source}
     with db.session(cfg.database) as conn:
         today = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))
-    floor, cap = int(cfg.discovery["min_jobs_per_day"]), int(limit or cfg.discovery["max_jobs_per_day"])
-    if today < floor:
+    cap = int(limit or cfg.discovery["max_jobs_per_day"])
+    floor = min(int(cfg.discovery["min_jobs_per_day"]), cap)   # --limit below the floor lowers the target
+    if today >= cap and total["inserted"] == 0:
+        log.info("Today's cap of %d is already met (%d saved today). Use --limit with a higher number "
+                 "or raise max_jobs_per_day to look for more.", cap, today)
+    elif today < floor:
         log.warning("Only %d new jobs today (target %d-%d). Consider broadening searches or adding sources.",
                     today, floor, cap)
     return total
@@ -64,7 +68,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         warn_floor: bool = True) -> dict:
     d = cfg.discovery
     cap = int(limit or d["max_jobs_per_day"])
-    floor = int(d["min_jobs_per_day"])
+    floor = min(int(d["min_jobs_per_day"]), cap)
     max_age = int(d["max_age_days"])
     page_budget = int(d["max_page_loads_per_day"])
     cooldown_hours = float(d["cooldown_hours"])
