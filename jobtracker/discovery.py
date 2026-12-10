@@ -54,19 +54,25 @@ def mismatch(job: JobPosting, s: Search) -> str | None:
     return None
 
 
+def _site(source_name: str) -> str:
+    """The site a source talks to. "linkedin" and "jobspy:linkedin" both hit LinkedIn from the
+    same IP, so a block on one pauses both."""
+    return source_name.split(":")[-1]
+
+
 def _cooldown_until(conn, source_name: str) -> datetime | None:
-    v = db.get_state(conn, f"cooldown_until:{source_name}")
+    v = db.get_state(conn, f"cooldown_until:{_site(source_name)}")
     return datetime.fromisoformat(v) if v else None
 
 
 def _start_cooldown(conn, source_name: str, base_hours: float) -> datetime:
     """Back off after a block: base_hours, then twice that if blocked again on the next try, up to a day."""
-    key = f"block_streak:{source_name}"
+    key = f"block_streak:{_site(source_name)}"
     streak = int(db.get_state(conn, key) or 0) + 1
     hours = min(base_hours * 2 ** (streak - 1), max(base_hours, 24))
     until = (datetime.now(timezone.utc) + timedelta(hours=hours)).replace(microsecond=0)
     db.set_state(conn, key, str(streak))
-    db.set_state(conn, f"cooldown_until:{source_name}", until.isoformat())
+    db.set_state(conn, f"cooldown_until:{_site(source_name)}", until.isoformat())
     return until
 
 
@@ -181,7 +187,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         until = _cooldown_until(conn, source_name)
         if until and datetime.now(timezone.utc) < until:
             summary["blocked"] = f"Cooling down after a block until {until.isoformat()}."
-            log.warning("%s Not contacting %s.", summary["blocked"], source_name)
+            log.warning("%s Not contacting %s.", summary["blocked"], _site(source_name))
             return summary
         pages_left = page_budget - db.page_loads_since(conn, start_of_local_day_utc(cfg.timezone), source_name)
         if pages_left <= 0:
@@ -277,7 +283,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
                 src.close()
             summary["page_loads"] = int(getattr(src, "page_loads", 0))
             if error is None:
-                db.set_state(conn, f"block_streak:{source_name}", "0")  # a clean run resets the backoff
+                db.set_state(conn, f"block_streak:{_site(source_name)}", "0")  # a clean run resets the backoff
             conn.execute("UPDATE scrape_runs SET finished_at=?, seen=?, inserted=?, page_loads=?, error=? WHERE id=?",
                          (db.utcnow(), summary["seen"], summary["inserted"], summary["page_loads"], error, run_id))
             conn.commit()
