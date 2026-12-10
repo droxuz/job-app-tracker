@@ -237,3 +237,13 @@ def test_config_values_reach_scraper(tmp_path):
     p.write_text('[discovery]\ndelay_secs = [1, 2]\n')                                  # typo is caught
     with pytest.raises(ValueError, match="delay_secs"):
         load(p)
+
+
+def test_linkedin_block_pauses_jobspy_linkedin_too(tmp_path):
+    c = cfg(tmp_path)
+    discovery.run(c, source=BlockedSource())                     # the built-in scraper gets a 429
+    other = FakeSource()
+    s = discovery.run(c, source_name="jobspy:linkedin", source=other)
+    assert s["blocked"].startswith("Cooling down") and s["inserted"] == 0
+    # Indeed is a different site and carries on.
+    assert not discovery.run(c, source_name="jobspy:indeed", source=FakeSource())["blocked"]
