@@ -52,6 +52,11 @@ def main(argv=None) -> int:
                     help="handoff = resume tailored, you fill in the form (LinkedIn Easy Apply)")
     mk.add_argument("--note")
     mk.add_argument("--resume", help="path of the tailored resume used")
+
+    pc = sub.add_parser("pace", help="/apply asks this before each form on a board you're signed in to (Indeed)")
+    pc.add_argument("--site", choices=["indeed"], default="indeed")
+    pc.add_argument("--challenge", action="store_true", help="the site showed a human check: back off")
+    pc.add_argument("--sleep", action="store_true", help="if it says wait, sleep (up to 90 s) and ask again")
     w = sub.add_parser("web")
     w.add_argument("--host")
     w.add_argument("--port", type=int)
@@ -139,6 +144,22 @@ def main(argv=None) -> int:
         with db.session(cfg.database) as conn:
             queue.mark(conn, args.job_id, args.state, note=args.note, resume=args.resume)
         print(f"job {args.job_id}: {args.state}")
+    elif args.cmd == "pace":
+        import time
+        from datetime import datetime, timezone
+
+        from .apply import pace
+
+        with db.session(cfg.database) as conn:
+            now = lambda: datetime.now(timezone.utc)  # noqa: E731
+            if args.challenge:
+                verdict, secs = pace.challenge(conn, args.site, now=now(), tz=cfg.timezone)
+            else:
+                verdict, secs = pace.check(conn, args.site, now=now(), tz=cfg.timezone)
+                if verdict == "wait" and args.sleep:
+                    time.sleep(min(secs, pace.MAX_SLEEP_SECONDS))
+                    verdict, secs = pace.check(conn, args.site, now=now(), tz=cfg.timezone)
+        print(f"wait {secs}" if verdict == "wait" else verdict)
     elif args.cmd == "web":
         from .web.app import create_app
 

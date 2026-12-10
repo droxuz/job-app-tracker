@@ -15,6 +15,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from .. import db
+from .pace import site_for
 
 STATES = ("prepared", "handoff", "skipped", "applied")
 NEEDS_ACCOUNT = ("myworkdayjobs.com", "taleo.net", "successfactors", "icims.com", "oraclecloud.com")
@@ -61,6 +62,8 @@ def build(conn, *, limit: int = 50, max_age_days: int = 14) -> list[dict]:
             "employment_type": j["employment_type"], "apply_type": j["apply_type"],
             "needs_account": any(s in url for s in NEEDS_ACCOUNT),
             "linkedin_handoff": linkedin_handoff(url, j["apply_type"]),
+            # a board you sign in to that may host the form itself (Indeed Apply): ask `pace` first
+            "paced_site": site_for(url) if j["apply_type"] != "offsite" else None,
             "applied_there_before": sorted({a["title"] or "(role not known)" for a in _sent(conn, j["company"])}),
             "description": (j["description"] or "")[:4000],
         })

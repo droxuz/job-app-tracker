@@ -135,3 +135,42 @@ def test_queue_not_written_when_gmail_sync_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(gsync, "sync_gmail", lambda cfg: {"stopped_early": True})
     cli.main(["--config", str(cfgfile), "daily"])
     assert not (tmp_path / "apply_queue.md").exists()
+
+
+def test_indeed_pacing_and_backoff(tmp_path):
+    from jobtracker.apply import pace
+
+    class Fixed:
+        @staticmethod
+        def uniform(a, b):
+            return 2.5
+
+    t0 = datetime(2026, 12, 10, 15, 0, tzinfo=timezone.utc)   # 10:00 in Toronto
+    at = lambda minutes: t0 + timedelta(minutes=minutes)  # noqa: E731
+    with db.session(tmp_path / "t.db") as conn:
+        assert pace.check(conn, "indeed", now=at(0), rng=Fixed) == ("go", 0)
+        assert pace.check(conn, "indeed", now=at(1), rng=Fixed) == ("wait", 90)
+        assert pace.check(conn, "indeed", now=at(2.5), rng=Fixed) == ("go", 0)
+
+        # first check today: 10 minutes off, then gaps double to 5 minutes
+        assert pace.challenge(conn, "indeed", now=at(3)) == ("wait", 600)
+        assert pace.check(conn, "indeed", now=at(12), rng=Fixed)[0] == "wait"
+        assert pace.check(conn, "indeed", now=at(13), rng=Fixed) == ("go", 0)
+        assert pace.check(conn, "indeed", now=at(17), rng=Fixed)[0] == "wait"
+        assert pace.check(conn, "indeed", now=at(18), rng=Fixed) == ("go", 0)
+
+        # second check today: hand off until tomorrow (local day)
+        assert pace.challenge(conn, "indeed", now=at(19)) == ("handoff", 0)
+        assert pace.check(conn, "indeed", now=at(600), rng=Fixed) == ("handoff", 0)
+        assert pace.check(conn, "indeed", now=at(60 * 15), rng=Fixed) == ("go", 0)   # 01:00 next day
+
+
+def test_queue_flags_indeed_apply(tmp_path):
+    with db.session(tmp_path / "t.db") as conn:
+        hosted, _ = db.upsert_job(conn, JobPosting("indeed", "a", "Data Intern", "Loblaw", posted_at=RECENT,
+                                                   url="https://ca.indeed.com/viewjob?jk=a").to_row())
+        offsite, _ = db.upsert_job(conn, JobPosting("indeed", "b", "Dev Intern", "Rogers", posted_at=RECENT,
+                                                    url="https://ca.indeed.com/viewjob?jk=b",
+                                                    apply_type="offsite").to_row())
+        flags = {q["job_id"]: q["paced_site"] for q in queue.build(conn)}
+        assert flags == {hosted: "indeed", offsite: None}
