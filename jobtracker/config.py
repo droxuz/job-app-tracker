@@ -124,6 +124,9 @@ def load(path: str | os.PathLike | None = None) -> Config:
     companies = [normalise_company(c) for c in disc.pop("companies", [])]
     disc = _merge("discovery", disc, DISCOVERY_DEFAULTS, path.name)
     disc.update(jobspy=jobspy, boards=boards, companies=companies)
+    if not disc["sources"]:
+        raise ValueError('discovery.sources is empty, so discover has nothing to run. '
+                         'List at least one, e.g. sources = ["boards", "jobspy:indeed", "jobspy:linkedin"]')
     for s in [*disc["sources"], *disc["source_caps"]]:
         if s not in ("linkedin", "boards") and not s.startswith("jobspy:"):
             raise ValueError(f"Unknown discovery source {s!r}: use linkedin, boards or jobspy:<site>")

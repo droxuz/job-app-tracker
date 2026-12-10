@@ -100,6 +100,11 @@ def prune(conn, searches: list[Search], *, dry_run: bool = False) -> dict:
     return {"removed" if not dry_run else "would_remove": len(found)}
 
 
+def _empty_summary() -> dict:
+    return {"inserted": 0, "seen": 0, "duplicates": 0, "rejected": 0, "remaining_before": 0, "blocked": None,
+            "page_loads": 0}
+
+
 def _add(total: dict | None, s: dict) -> dict:
     if total is None:
         return dict(s)
@@ -134,11 +139,16 @@ def run_all(cfg: Config, *, limit: int | None = None) -> dict:
             else:
                 log.info("%s brought %d of its %d; the rest goes to the other sources.", name, s["inserted"], want)
         active = still_active
+    for name in cfg.discovery["sources"]:  # list every source, including ones with nothing left to do
+        per_source.setdefault(name, _empty_summary())
     total = {"inserted": sum(s["inserted"] for s in per_source.values()), "sources": per_source}
     with db.session(cfg.database) as conn:
         today = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))
-    floor = int(cfg.discovery["min_jobs_per_day"])
-    if today < floor:
+    floor = min(int(cfg.discovery["min_jobs_per_day"]), cap_total)   # --limit below the floor lowers the target
+    if today >= cap_total and total["inserted"] == 0:
+        log.info("Today's cap of %d is already met (%d saved today). Use --limit with a higher number "
+                 "or raise max_jobs_per_day to look for more.", cap_total, today)
+    elif today < floor:
         log.warning("Only %d new jobs today (target %d-%d). Consider broadening searches or adding sources.",
                     today, floor, cap_total)
     return total
@@ -149,12 +159,11 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
     """Save up to `quota` new jobs from one source (default: whatever is left of the day's cap)."""
     d = cfg.discovery
     cap = int(limit or d["max_jobs_per_day"])
-    floor = int(d["min_jobs_per_day"])
+    floor = min(int(d["min_jobs_per_day"]), cap)
     max_age = int(d["max_age_days"])
     page_budget = int(d["max_page_loads_per_day"])
     cooldown_hours = float(d["cooldown_hours"])
-    summary = {"inserted": 0, "seen": 0, "duplicates": 0, "rejected": 0, "remaining_before": 0, "blocked": None,
-               "page_loads": 0}
+    summary = _empty_summary()
 
     with db.session(cfg.database) as conn:
         already = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))  # all sources share the cap
