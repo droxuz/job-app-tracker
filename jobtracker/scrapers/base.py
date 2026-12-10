@@ -71,12 +71,17 @@ class JobPosting:
 _INTERN_RE = re.compile(r"\b(intern|interns|internship|co-?op|coop|student|placement|summer analyst|new grad intern)\b", re.I)
 
 
+def mentions_internship(text: str | None) -> bool:
+    """True for search keywords or a title like "software engineer intern" or "IT co-op"."""
+    return bool(text and _INTERN_RE.search(text))
+
+
 def is_internship(title: str | None, employment_type: str | None = None, seniority: str | None = None) -> bool:
     if employment_type and "intern" in employment_type.lower():
         return True
     if seniority and "intern" in seniority.lower():
         return True
-    return bool(title and _INTERN_RE.search(title))
+    return mentions_internship(title)
 
 
 class JobSource(Protocol):

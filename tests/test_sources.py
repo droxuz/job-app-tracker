@@ -149,8 +149,9 @@ def test_sources_share_cap_and_skip_blocked(tmp_path):
         s = discovery.run_all(c)
     finally:
         discovery.run = orig
-    assert s["inserted"] == 3 and s["sources"]["boards"]["inserted"] == 3
-    assert "jobspy:indeed" not in s["sources"]  # cap met by the first source
+    # The cap is split between the sources (3 -> 2 + 1), not taken by the first one.
+    assert s["inserted"] == 3 and s["sources"]["boards"]["inserted"] == 2
+    assert s["sources"]["jobspy:indeed"]["inserted"] == 1
 
     c.discovery["max_jobs_per_day"] = 6
     made["boards"] = BoardsSource(COMPANIES, fetch=lambda u, b=None: (_ for _ in ()).throw(
@@ -163,6 +164,64 @@ def test_sources_share_cap_and_skip_blocked(tmp_path):
     assert s["sources"]["boards"]["blocked"] and s["sources"]["jobspy:indeed"]["inserted"] == 3
     with db.session(c.database) as conn:
         assert {r[0] for r in conn.execute("SELECT DISTINCT source FROM jobs")} == {"boards", "indeed"}
+
+
+def test_short_source_leaves_its_share_to_the_others(tmp_path):
+    c = Config(base=tmp_path, database=tmp_path / "t.db",
+               discovery={**DISCOVERY_DEFAULTS, "max_jobs_per_day": 8, "sources": ["jobspy:indeed", "jobspy:glassdoor"]},
+               searches=[Search("software intern", "Toronto")], gmail=dict(GMAIL_DEFAULTS), web=dict(WEB_DEFAULTS))
+    made = {"jobspy:indeed": JobSpySource("indeed", scrape=lambda **kw: DF([jobspy_row(i) for i in range(20)])),
+            "jobspy:glassdoor": JobSpySource("glassdoor", scrape=lambda **kw: DF(
+                [jobspy_row(i, id=f"gd-{i}", title=f"Backend Intern {i}", company=f"Gd{i}") for i in range(1)]))}
+    orig = discovery.run
+    discovery.run = lambda cfg, **kw: orig(cfg, source=made[kw["source_name"]], **kw)
+    try:
+        s = discovery.run_all(c)
+    finally:
+        discovery.run = orig
+    assert s["inserted"] == 8
+    assert s["sources"]["jobspy:glassdoor"]["inserted"] == 1 and s["sources"]["jobspy:indeed"]["inserted"] == 7
+
+
+def test_results_that_dont_fit_the_search_are_skipped(tmp_path):
+    c = Config(base=tmp_path, database=tmp_path / "t.db",
+               discovery={**DISCOVERY_DEFAULTS, "max_jobs_per_day": 10, "sources": ["jobspy:indeed"]},
+               searches=[Search("IT intern", "Toronto", job_type=["I", "F", "C"], remote=["1", "2", "3"])],
+               gmail=dict(GMAIL_DEFAULTS), web=dict(WEB_DEFAULTS))
+    rows = [jobspy_row(1, title="IT Support Analyst", job_type="fulltime"),
+            jobspy_row(2, title="IT Intern (May 2027)", job_type=float("nan")),
+            jobspy_row(3, title="Network Engineer", job_type=float("nan")),
+            jobspy_row(4, title="Software Engineer - Co-op", job_type="fulltime"),
+            jobspy_row(5, title="IT Operations Analyst II", job_type="internship")]  # typed as one by the site
+    calls = []
+    src = JobSpySource("indeed", scrape=lambda **kw: calls.append(kw) or DF(rows))
+    s = discovery.run(c, source=src)
+    with db.session(c.database) as conn:
+        saved = sorted(r[0] for r in conn.execute("SELECT title FROM jobs"))
+    assert saved == ["IT Intern (May 2027)", "IT Operations Analyst II", "Software Engineer - Co-op"]
+    assert s["rejected"] == 2 and s["inserted"] == 3
+    assert calls[0]["job_type"] is None  # three types: Indeed can't filter, so we do
+
+
+def test_mismatch_checks_job_type_and_workplace():
+    from jobtracker.scrapers.base import JobPosting
+
+    def job(**kw):
+        return JobPosting("indeed", "1", kw.pop("title", "Developer"), "Acme", **kw)
+
+    s = Search("software developer", "Toronto", job_type=["F"])
+    assert discovery.mismatch(job(employment_type="Contract"), s) == "employment type Contract"
+    assert discovery.mismatch(job(employment_type="Full-time"), s) is None
+    assert discovery.mismatch(job(employment_type="Fulltime, Contract"), s) is None
+    assert discovery.mismatch(job(), s) is None  # unknown type passes
+    # LinkedIn lists many internships as Full-time; asking for I still accepts them.
+    i = Search("software intern", "Toronto", job_type=["I"])
+    assert discovery.mismatch(job(title="Software Intern", employment_type="Full-time"), i) is None
+    assert discovery.mismatch(job(employment_type="Internship"), i) is None
+    r = Search("software developer", "Toronto", remote=["2"])
+    assert discovery.mismatch(job(workplace_type="On-site"), r) == "workplace On-site"
+    assert discovery.mismatch(job(workplace_type="Remote"), r) is None
+    assert discovery.mismatch(job(), r) is None
 
 
 def test_config_sources_and_companies(tmp_path):
@@ -269,3 +328,28 @@ def test_copies_dont_use_up_a_search(tmp_path):
             JobPosting("linkedin", "3", "Tester", "Acme", location="Toronto", posted_at=RECENT)]
     s = discovery.run(c, source=Src(jobs))
     assert s["duplicates"] == 1 and s["inserted"] == 2
+
+
+def test_prune_removes_jobs_the_searches_would_not_save(tmp_path):
+    c = Config(base=tmp_path, database=tmp_path / "t.db", discovery=dict(DISCOVERY_DEFAULTS),
+               searches=[Search("IT intern", "Toronto", job_type=["I", "F", "C"])],
+               gmail=dict(GMAIL_DEFAULTS), web=dict(WEB_DEFAULTS))
+    with db.session(c.database) as conn:
+        def add(i, title, kw="IT intern", **extra):
+            row = {**dict.fromkeys(("url", "location", "employment_type", "seniority", "hiring_manager",
+                                    "hiring_manager_title", "hiring_manager_url", "posted_at", "description",
+                                    "company_url", "workplace_type", "salary", "applicants", "apply_type",
+                                    "industries", "job_function", "insights")),
+                   "source": "indeed", "external_id": str(i), "title": title, "company": f"Co{i}",
+                   "search_keywords": kw, "is_internship": 0, **extra}
+            return db.upsert_job(conn, row)[0]
+        add(1, "IT Support Analyst")
+        add(2, "IT Intern")
+        add(3, "Help Desk Technician", kw="old search")
+        acted = add(4, "Network Engineer")
+        conn.execute("UPDATE jobs SET apply_state='applied' WHERE id=?", (acted,))
+        add(5, "Account Executive", kw="")  # company board
+        assert discovery.prune(conn, c.searches, dry_run=True) == {"would_remove": 2}
+        assert discovery.prune(conn, c.searches) == {"removed": 2}
+        left = sorted(r[0] for r in conn.execute("SELECT title FROM jobs"))
+    assert left == ["Account Executive", "IT Intern", "Network Engineer"]

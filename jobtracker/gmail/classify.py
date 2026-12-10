@@ -4,7 +4,9 @@ Rules are plain regexes so you can read and tweak them. Order matters: a
 rejection often mentions "interview" or "offer" ("we're unable to extend an
 offer"), so rejections are checked first. Interview/assessment rules look for
 an actual invitation, because confirmation emails often describe the whole
-process ("Apply -> Assessment -> Interview").
+process ("Apply -> Assessment -> Interview"). For the same reason a phrase only counts when
+nothing earlier in its sentence makes it a maybe: "If we think you might be a good fit, we'll
+contact you to set up an interview" is a confirmation, not an invitation.
 
 The patterns were tuned on real ATS mail (Workday, iCIMS, Greenhouse, Ashby,
 Dayforce, SuccessFactors, Oracle, ADP, Paradox, Indeed). Add a test case in
@@ -76,6 +78,30 @@ RULES: list[tuple[str, re.Pattern]] = [
         r"application confirmation|confirm(ing)? (receipt|your application)|can'?t wait to review",
         FLAGS)),
 ]
+
+# Words that, earlier in the same sentence, turn an invitation or a rejection into a description
+# of what might happen later. Checked only before the match, so "We'd like to schedule an
+# interview if you're still interested" is still an invitation.
+HYPOTHETICAL = re.compile(
+    r"\b(?:if|should (?:you|your|we|there)|once|in the event|unless|whether|might|"
+    r"successful (?:candidates?|applicants?)|(?:selected|shortlisted|qualified) (?:candidates?|applicants?)|"
+    r"(?:candidates?|applicants?) (?:who|whose|that|selected)|only those|as soon as|"
+    r"(?:will|we'?ll|we’ll) (?:carefully |then )?review|reviews? (?:all|each|every) (?:applications?|candidates?))\b",
+    re.I)
+
+
+def _sentence_before(text: str, pos: int) -> str:
+    start = max(text.rfind(ch, 0, pos) for ch in ".!?\n")
+    return text[start + 1:pos]
+
+
+def _definite_match(rx: re.Pattern, text: str) -> re.Match | None:
+    """The first match of rx that isn't hedged by a condition earlier in its sentence."""
+    for m in rx.finditer(text):
+        if not HYPOTHETICAL.search(_sentence_before(text, m.start())):
+            return m
+    return None
+
 
 ATS_DOMAINS = (
     "greenhouse.io", "greenhouse-mail.io", "lever.co", "myworkday.com", "workday.com", "myworkdayjobs.com",
@@ -161,6 +187,9 @@ def _clean_title(s: str | None) -> str | None:
     s = re.sub(r"^(the|a|an|our)\s+", "", s, flags=re.I)
     s = re.sub(r"\s*(?:-\s*)?(?:Preferred Candidate/)?(?:JR\d+|R_\d+)$", "", s).strip(" -/")
     s = re.sub(r"^(?:JR|R_)\d+\s+|\s*\(Fill Date:[^)]*\)", "", s).strip(" -")
+    # "Your application for Software Engineer co-op is on its way"
+    s = re.sub(r"\s+(?:is on (?:its|the) way|(?:has been|was|is being) (?:received|submitted|sent|reviewed))$", "",
+               s, flags=re.I)
     if len(s) < 3 or len(s) > 110 or s.lower() in {"position", "role", "job", "opportunity", "application"}:
         return None
     if re.search(r"\b(your|we|thank|hello|dear)\b", s, re.I):
@@ -235,7 +264,7 @@ def classify(subject: str, body: str, sender: str = "") -> Classification | None
     if NOISE.search(head) and not re.search(r"your application|thank(s| you) for applying|unfortunately|interview", head, re.I):
         return None
     for status, rx in RULES:
-        m = rx.search(text)
+        m = rx.search(text) if status == "applied" else _definite_match(rx, text)
         if not m:
             continue
         company, title = extract_company_title(subject, body, sender)

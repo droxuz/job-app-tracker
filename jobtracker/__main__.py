@@ -7,6 +7,7 @@
   web             Start the web app
   export          Write an Excel workbook (or CSV with --csv)
   linkedin-login  Sign in once in a visible browser and save the session (optional)
+  prune-jobs      Delete saved postings that the current [[discovery.searches]] wouldn't save
   apply           Auto-apply hook (not implemented; prints what would happen)
   init-db         Create the database
 """
@@ -57,6 +58,8 @@ def main(argv=None) -> int:
     pc.add_argument("--site", choices=["indeed"], default="indeed")
     pc.add_argument("--challenge", action="store_true", help="the site showed a human check: back off")
     pc.add_argument("--sleep", action="store_true", help="if it says wait, sleep (up to 90 s) and ask again")
+    pr = sub.add_parser("prune-jobs", help="delete saved postings that the current searches wouldn't save")
+    pr.add_argument("--dry-run", action="store_true", help="list them without deleting")
     w = sub.add_parser("web")
     w.add_argument("--host")
     w.add_argument("--port", type=int)
@@ -130,6 +133,11 @@ def main(argv=None) -> int:
                 logging.exception("%s failed", name)
                 rc = 1
         return rc
+    elif args.cmd == "prune-jobs":
+        from . import discovery
+
+        with db.session(cfg.database) as conn:
+            print(json.dumps(discovery.prune(conn, cfg.searches, dry_run=args.dry_run)))
     elif args.cmd == "apply-queue":
         from .apply import queue
 

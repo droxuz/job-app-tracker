@@ -4,8 +4,8 @@ database = "data/jobtracker.db"
 timezone = "America/Toronto"   # used for the "per day" cap
 
 [discovery]
-# Where to look, in order. They share the daily cap: the next source only runs if the
-# ones before it didn't fill it, and a blocked source is skipped.
+# Where to look. They split the daily cap evenly (40 over two sources is 20 each); a source
+# that brings fewer than its share, or is blocked, leaves the rest to the others.
 #   "boards"        company career boards listed under [[discovery.companies]] below
 #   "jobspy:indeed" Indeed via python-jobspy (pip install python-jobspy); also jobspy:linkedin, jobspy:glassdoor ...
 #   "linkedin"      the built-in LinkedIn scraper
@@ -49,6 +49,9 @@ location = "Toronto, Ontario, Canada"
 # job_type = ["I","F"] (I internship, F full-time, C contract, P part-time)
 # remote = ["1","2","3"] (1 on-site, 2 remote, 3 hybrid)
 # JobSpy uses the same keywords and location, plus job_type (one type) and remote = ["2"].
+# Sites treat these as hints, so every result is also checked here before it's saved:
+# keywords with "intern" or "co-op" keep only internships, and a job_type or remote filter
+# drops postings the site labels otherwise (a blank label passes).
 
 [discovery.jobspy]
 country = "canada"          # which Indeed site (ca.indeed.com)

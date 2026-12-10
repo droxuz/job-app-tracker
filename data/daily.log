@@ -3,3 +3,56 @@
 11:31:20 INFO    5 matching messages, 1 new to fetch
 11:31:21 INFO    Processed 1/1
 gmail-sync {"messages": 1, "matched": 0, "created": 0, "updated": 0, "skipped": 1, "duplicates": 4}
+=== 2026-12-10T06:00:01-05:00 morning ===
+06:00:02 INFO    Gmail query: ((subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions) after:1796684404
+06:00:02 INFO    11 matching messages, 5 new to fetch
+06:00:07 INFO    interview  Generac                      Your application for Software Engineer co-op is on its way
+06:00:07 INFO    applied    Atlantic                     Thank you for applying
+06:00:07 INFO    Processed 5/5
+06:00:08 INFO    + Software Development Intern - Waterloo University - Web3 Core | BRAVE | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=True | HM=-
+06:00:08 INFO    + Robotics - Software Development Engineer Intern | Amazon.com | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=True | HM=-
+06:00:08 INFO    + Agile Software Engineer - Co-op | TribalScale | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=True | HM=-
+06:00:08 INFO    Search 'software engineer intern' ran out of new postings (3 of 8).
+06:00:08 INFO    Search 'software engineer intern' ran out of new postings (0 of 8).
+06:00:08 INFO    Search 'software developer intern' ran out of new postings (0 of 8).
+06:00:09 INFO    + Production Summer Intern | Trimble | Richmond Hill, ON, Canada | 2026-12-03T00:00:00+00:00 | intern=True | HM=-
+06:00:09 INFO    Search 'software quality assurance intern' ran out of new postings (1 of 8).
+06:00:09 INFO    + IT Support Analyst | Qualcomm | Markham, ON, Canada | 2026-12-10T00:00:00+00:00 | intern=False | HM=-
+06:00:09 INFO    + IT Specialist | Neighbourly Pharmacy | Toronto, ON, Canada | 2026-12-10T00:00:00+00:00 | intern=False | HM=-
+06:00:09 INFO    + IT Intern (May 2027) (4 - 8 months) | Kepler Communications | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=True | HM=-
+06:00:09 INFO    + Level 1 Remote IT Technician | Joe Apps Technology Support | Burlington, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:09 INFO    + End User Services, Analyst | Interac Corp | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:09 INFO    + IT Analyst, AI & Business Systems | Polar Racking | Mississauga, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:09 INFO    + IT Operations Analyst - 12 Month Contract | Liebherr Group | Burlington, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:09 INFO    + IT support Analyst | WEIRFOULDS | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Network Administration Technician | Independent Electricity System Operator | Mississauga, ON, Canada | 2026-12-10T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Technologie et Transformation - EAI&D - Ingénierie - Nouveaux diplômés de 2027 1 | Deloitte | Toronto, ON, Canada | 2026-12-10T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + End User Services, Specialist | Interac Corp | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + HP NonStop System admin | Avature | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT Support Analyst (Term) | University of Toronto | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Analyst, IT Quality Engineer | CIBC | Toronto, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Network Engineer | Vailexa | Pickering, ON, Canada | 2026-12-09T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT User Support I | BrokerLink | Toronto, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT Technical Support Analyst (Open to New Graduates) | Wonderbrands | Etobicoke, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT Hardware Refurbisher | Supertech Wholesale | Mississauga, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT Systems Specialist/Junior Administrator | Transdev | Richmond Hill, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT Field Technician | COAG Management Ltd. | Toronto, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Onsite Desktop Support Technician | Pathway Communications | Toronto, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT Operations Analyst II | TD | Toronto, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Information Technology - SAP Analyst- SD | Polytainers | Toronto, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + W2027 Academic Assistant - MH8005 IT for Home and Community Care | Toronto Metropolitan University | Toronto, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Project Manager, IT | CIBC | Toronto, ON, Canada | 2026-12-08T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT User Support I | Leibel Insurance | Toronto, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT & Operations Assistant (Data & Automation) | Nakama trading | Scarborough, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + IT Help Desk Support | YM Inc | North York, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Technical Consultant - L1 (Weekend only) | TCP Network Services | Mississauga, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Domain Architect - AWS IAC, Terraform,Python | HCLTech | Queensville, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Data Systems Analyst | Aviva | Markham, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Associate Software Engineer | TD | Toronto, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Warehouse Mgmt. Systems (WMS) Analyst II | DHL | Etobicoke, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Domain Architect - Azure DevOps, Terraform | HCLTech | Queensville, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Helpdesk Support Specialist - Level 1 | IT Business Technologies Ltd. | North York, ON, Canada | 2026-12-07T00:00:00+00:00 | intern=False | HM=-
+06:00:10 INFO    + Recent Graduate Preferred: IT Support Technician | Digital Fire | Oakville, ON, Canada | 2026-12-06T00:00:00+00:00 | intern=False | HM=-
+gmail-sync {"messages": 5, "matched": 0, "created": 2, "updated": 2, "skipped": 3, "duplicates": 6}
+discover {"inserted": 40, "sources": {"jobspy:indeed": {"inserted": 40, "seen": 40, "duplicates": 0, "remaining_before": 40, "blocked": null, "page_loads": 6}}}
+apply-queue {"queued": 49, "file": "/home/andrew/Github/job-app-tracker/data/apply_queue.md"}

@@ -17,6 +17,22 @@ CASES = [
      "Kinaxis HR <hr@kinaxis.com>", "offer", "Kinaxis"),
     ("Your application to Platform Engineer at Cohere", "Thanks for applying. After careful consideration we will not be moving forward and are unable to offer you an interview.",
      "Cohere <no-reply@ashbyhq.com>", "rejected", "Cohere"),
+    # Confirmations that describe what might happen next are still just confirmations.
+    ("Your application for Software Engineer co-op is on its way",
+     "Hello Andrew , Thank you for applying to the Software Engineer co-op and for your interest in Generac. "
+     "We're excited to get to know you. Our Talent Acquisition Team reviews all applications and considers each "
+     "candidate carefully. If we think you might be a good fit for the position, we'll contact you for additional "
+     "information or to set up an interview. If you're not selected, we appreciate your interest, and we'll send "
+     "you an email to let you know.", "generac@myworkday.com", "applied", "Generac"),
+    ("Thank you for applying to Acme", "We received your application. Successful candidates will be invited to "
+     "complete an online assessment and schedule a phone screen.", "Acme Careers <jobs@acme.com>", "applied", "Acme"),
+    ("Thank you for applying to Acme", "We received your application. Should we decide to move forward with other "
+     "candidates, we will let you know.", "Acme Careers <jobs@acme.com>", "applied", "Acme"),
+    # A condition after the phrase doesn't hedge it.
+    ("Next steps with Acme", "We'd like to invite you to an interview. Please book a time if you're still interested.",
+     "Acme Careers <jobs@acme.com>", "interview", "Acme"),
+    ("Update from Acme", "Unfortunately, we have decided to move forward with other candidates. We'll keep your "
+     "resume on file if another role opens.", "Acme Careers <jobs@acme.com>", "rejected", "Acme"),
 ]
 
 
@@ -77,3 +93,9 @@ def test_process_description_is_not_an_interview():
     c = classify("We’ve received your application!", "We have received your application for Student, API Developer. "
                  "Our process is simple: APPLY, ASSESSMENT, INTERVIEW, OFFER.", "sunlife@myworkday.com")
     assert c.status == "applied"
+
+
+def test_title_drops_status_phrase_from_subject():
+    c = classify("Your application for Software Engineer co-op is on its way",
+                 "Thank you for applying to the Software Engineer co-op.", "generac@myworkday.com")
+    assert c.title == "Software Engineer co-op"

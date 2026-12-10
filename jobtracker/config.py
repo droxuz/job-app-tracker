@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # The one place discovery defaults live. config.toml overrides any of these;
 # nothing else in the code carries its own fallback value.
 DISCOVERY_DEFAULTS = {
-    # Where to look, in order. All sources share the daily cap; a blocked one is skipped.
+    # Where to look. The sources split the daily cap evenly; one that is blocked or runs short
+    # leaves its share to the others.
     # "linkedin" (built-in scraper), "jobspy:indeed", "jobspy:linkedin", ... (python-jobspy),
     # "boards" (the [[discovery.companies]] career boards).
     "sources": ["linkedin"],
