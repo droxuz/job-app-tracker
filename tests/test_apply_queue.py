@@ -174,3 +174,30 @@ def test_queue_flags_indeed_apply(tmp_path):
                                                     apply_type="offsite").to_row())
         flags = {q["job_id"]: q["paced_site"] for q in queue.build(conn)}
         assert flags == {hosted: "indeed", offsite: None}
+
+
+def test_empty_sources_is_an_error(tmp_path):
+    import pytest
+
+    from jobtracker.config import load
+
+    cfg = tmp_path / "c.toml"
+    cfg.write_text("[discovery]\nsources = []\n")
+    with pytest.raises(ValueError, match="sources is empty"):
+        load(cfg)
+
+
+def test_limit_below_floor_lowers_target(tmp_path, caplog):
+    from jobtracker.config import load
+
+    path = tmp_path / "c.toml"
+    path.write_text(f'database = "{tmp_path / "t.db"}"\n[discovery]\nsources = ["jobspy:indeed"]\n'
+                    "min_jobs_per_day = 10\nmax_jobs_per_day = 60\n")
+    cfg = load(path)
+    with db.session(cfg.database) as conn:
+        for i in range(5):
+            add_job(conn, f"t{i}", f"Co {i}", f"Role {i}")
+    caplog.set_level("INFO")
+    out = discovery.run_all(cfg, limit=5)
+    assert out["inserted"] == 0 and out["sources"]["jobspy:indeed"]["remaining_before"] == 0
+    assert "target 10-5" not in caplog.text and "already met" in caplog.text
