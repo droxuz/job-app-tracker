@@ -41,10 +41,25 @@ BOARDS_DEFAULTS = {
 
 ATS_KINDS = ("greenhouse", "lever", "ashby", "workday")
 
+GMAIL_QUERY = (
+    '("thank you for applying" OR "thanks for applying" OR "thank you for your application" OR '
+    '"your application" OR "received your application" OR "application received" OR "your interest in" OR '
+    '"time to apply" OR candidacy OR interview OR assessment OR "next steps" OR "offer letter" OR '
+    'subject:(application OR applying OR applied OR position OR offer) OR '
+    'from:(greenhouse.io OR greenhouse-mail.io OR lever.co OR myworkday.com OR smartrecruiters.com OR '
+    'icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net)) '
+    '-from:(jobalerts-noreply@linkedin.com OR messages-noreply@linkedin.com OR jobalert.indeed.com) '
+    '-category:promotions -category:social'
+)
+# The old sender-list default; a config.toml that still carries it gets GMAIL_QUERY instead.
+_OLD_GMAIL_QUERY = '(subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions'
+
 GMAIL_DEFAULTS = {
     "credentials_file": "secrets/gmail_credentials.json",
     "token_file": "secrets/gmail_token.json",
-    "query": '(subject:(application OR applying OR applied OR interview OR assessment OR offer OR "next steps" OR candidacy OR position) OR from:(greenhouse.io OR lever.co OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR ashbyhq.com OR jobvite.com OR successfactors.com OR taleo.net OR linkedin.com)) -category:promotions',
+    # Matches on what the email says, not who sent it, so mail from an employer's own domain
+    # (noreply@deloitte.ca) is read too. The classifier decides what each email means.
+    "query": GMAIL_QUERY,
     "initial_lookback": "180d",
     "incremental_lookback": "2d",
     "max_messages": 500,
@@ -133,6 +148,8 @@ def load(path: str | os.PathLike | None = None) -> Config:
     if not 0 <= lo <= hi:
         raise ValueError("discovery.delay_seconds must be [min, max] with 0 <= min <= max")
     gmail = _merge("gmail", raw.get("gmail", {}), GMAIL_DEFAULTS, path.name)
+    if gmail["query"].strip() == _OLD_GMAIL_QUERY:
+        gmail["query"] = GMAIL_QUERY
     lookback_days(gmail["initial_lookback"])  # fail early on a typo
     lookback_days(gmail["incremental_lookback"])
     if any(float(m) <= 0 for m in gmail["cooldown_minutes"]):
