@@ -21,8 +21,7 @@ def create_app(cfg: Config | None = None) -> Flask:
 
     @app.teardown_appcontext
     def _close(_exc):
-        c = g.pop("conn", None)
-        if c is not None:
+        if (c := g.pop("conn", None)) is not None:
             c.commit()
             c.close()
 
@@ -55,7 +54,6 @@ def create_app(cfg: Config | None = None) -> Flask:
     def day(iso):
         return (iso or "")[:10]
 
-    # ---------- applications ----------
     @app.get("/")
     def applications():
         status = request.args.get("status", "")
@@ -72,12 +70,11 @@ def create_app(cfg: Config | None = None) -> Flask:
         sql += " ORDER BY a.last_update_at DESC"
         rows = conn().execute(sql, args).fetchall()
         counts = {r["status"]: r["n"] for r in conn().execute("SELECT status, COUNT(*) n FROM applications GROUP BY status")}
-        total = sum(counts.values())
         applied = sum(n for s, n in counts.items() if db.STATUS_RANK.get(s, 0) >= 1)
         heard = sum(counts.get(s, 0) for s in ("assessment", "interview", "offer", "rejected"))
-        last_sync = db.get_state(conn(), "gmail_last_sync")
-        return render_template("applications.html", rows=rows, counts=counts, total=total, statuses=db.STATUSES,
-                               status=status, q=q, applied=applied, heard=heard, last_sync=last_sync)
+        return render_template("applications.html", rows=rows, counts=counts, total=sum(counts.values()),
+                               statuses=db.STATUSES, status=status, q=q, applied=applied, heard=heard,
+                               last_sync=db.get_state(conn(), "gmail_last_sync"))
 
     @app.post("/applications")
     def create_application():
@@ -119,7 +116,6 @@ def create_app(cfg: Config | None = None) -> Flask:
         conn().execute("DELETE FROM applications WHERE id=?", (app_id,))
         return redirect(url_for("applications"))
 
-    # ---------- jobs ----------
     @app.get("/jobs")
     def jobs():
         kind = request.args.get("kind", "")
@@ -128,10 +124,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                "LEFT JOIN applications a ON a.job_id=j.id "
                "WHERE j.discovered_at >= datetime('now', ?)")
         args: list = [f"-{days} days"]
-        if kind == "intern":
-            sql += " AND j.is_internship=1"
-        elif kind == "fulltime":
-            sql += " AND j.is_internship=0"
+        sql += {"intern": " AND j.is_internship=1", "fulltime": " AND j.is_internship=0"}.get(kind, "")
         sql += " ORDER BY j.discovered_at DESC, j.posted_at DESC"
         rows = conn().execute(sql, args).fetchall()
         runs = conn().execute("SELECT * FROM scrape_runs ORDER BY id DESC LIMIT 5").fetchall()
@@ -149,17 +142,15 @@ def create_app(cfg: Config | None = None) -> Flask:
             db.record_status(conn(), app_id, status, source="manual", force=True)
         return redirect(request.referrer or url_for("jobs"))
 
-    # ---------- export / api ----------
     @app.get("/export.xlsx")
     def export_xlsx():
-        data = export.to_xlsx(conn())
         name = f"job-tracker-{datetime.now().date()}.xlsx"
-        return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        return Response(export.to_xlsx(conn()), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f"attachment; filename={name}"})
 
     @app.get("/export/<what>.csv")
     def export_csv(what):
-        if what not in ("applications", "jobs", "events"):
+        if what not in export.SQL:
             abort(404)
         return Response(export.to_csv(conn(), what), mimetype="text/csv",
                         headers={"Content-Disposition": f"attachment; filename={what}.csv"})

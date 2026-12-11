@@ -1,13 +1,6 @@
-"""The apply queue: discovered postings you haven't applied to yet.
+"""The apply queue: discovered postings not yet marked (see STATES) and with no matching sent application.
 
-A job leaves the queue when
-  * it's marked prepared (Claude filled the form and is waiting for you to submit),
-    handoff (Claude tailored the resume but you fill in the form, e.g. LinkedIn Easy
-    Apply), skipped (closed, not a fit, needs something Claude can't do), or applied; or
-  * an application for the same company and role is already at "applied" or
-    further, which is what Gmail sync records from the confirmation emails.
-Run gmail-sync before building the queue so applications you sent yesterday by
-hand are already known.
+Run gmail-sync before building the queue so applications you sent by hand are already known.
 """
 from __future__ import annotations
 
@@ -19,12 +12,12 @@ from .pace import site_for
 
 STATES = ("prepared", "handoff", "skipped", "applied")
 NEEDS_ACCOUNT = ("myworkdayjobs.com", "taleo.net", "successfactors", "icims.com", "oraclecloud.com")
+NOTES = (("internship", "internship"), ("needs_account", "needs an account"),
+         ("linkedin_handoff", "LinkedIn: you fill the form"), ("applied_there_before", "applied here before"))
 
 
 def linkedin_handoff(url: str, apply_type: str | None) -> bool:
-    """A posting whose form would be filled inside LinkedIn while you're signed in (Easy Apply).
-    LinkedIn's terms forbid automating your account, so /apply hands these to you. A LinkedIn
-    posting that sends you to the company's own site ("offsite") is filled in as usual."""
+    # LinkedIn's terms forbid automating your account, so Easy Apply forms go to you; "offsite" ones don't.
     return "linkedin.com" in (url or "") and apply_type != "offsite"
 
 
@@ -35,15 +28,12 @@ def _sent(conn, company: str):
 
 
 def already_applied(conn, job) -> dict | None:
-    """The application (status applied or later) for this same company and role, if any.
-    A different role at the same company doesn't count: applying to several is normal."""
+    # Same company AND role: applying to several roles at one company is normal.
     linked = conn.execute("SELECT * FROM applications WHERE job_id=?", (job["id"],)).fetchone()
     if linked and db.STATUS_RANK.get(linked["status"], 0) >= 1:
         return dict(linked)
-    for a in _sent(conn, job["company"]):
-        if a["title"] and db.titles_match(job["title"], a["title"]):
-            return dict(a)
-    return None
+    return next((dict(a) for a in _sent(conn, job["company"])
+                 if a["title"] and db.titles_match(job["title"], a["title"])), None)
 
 
 def build(conn, *, limit: int = 50, max_age_days: int = 14) -> list[dict]:
@@ -76,10 +66,7 @@ def to_markdown(queue: list[dict]) -> str:
     lines = [f"# Apply queue ({len(queue)} postings, built {datetime.now().strftime('%Y-%m-%d %H:%M')})", "",
              "| job | company | role | location | posted | notes |", "|---|---|---|---|---|---|"]
     for q in queue:
-        notes = ", ".join(x for x in ("internship" if q["internship"] else "",
-                                       "needs an account" if q["needs_account"] else "",
-                                       "LinkedIn: you fill the form" if q["linkedin_handoff"] else "",
-                                       "applied here before" if q["applied_there_before"] else "") if x)
+        notes = ", ".join(label for key, label in NOTES if q[key])
         lines.append(f"| {q['job_id']} | {q['company']} | [{q['title']}]({q['url']}) | {q['location'] or ''} | "
                      f"{(q['posted_at'] or '')[:10]} | {notes} |")
     return "\n".join(lines) + "\n"

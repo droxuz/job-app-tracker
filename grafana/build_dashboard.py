@@ -5,6 +5,8 @@ from pathlib import Path
 DS = {"type": "frser-sqlite-datasource", "uid": "jobtracker"}
 STATUS_COLORS = {"saved": "#8a8f98", "applied": "#3274d9", "assessment": "#8f3bb8", "interview": "#e0a400",
                  "offer": "#37872d", "rejected": "#c4162a", "withdrawn": "#6b6f76", "ghosted": "#a3a3a3"}
+TABLE = {"showHeader": True, "cellHeight": "sm"}
+REDUCE = {"calcs": ["lastNotNull"], "fields": "", "values": False}
 panels, pid = [], 0
 
 
@@ -32,8 +34,7 @@ def stat(title, sql, x, color="blue", unit=None):
     if unit:
         d["unit"] = unit
     add("stat", title, sql, x, 0, 4, 4,
-        options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
-                 "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center"},
+        options={"reduceOptions": REDUCE, "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center"},
         fieldConfig={"defaults": d, "overrides": []})
 
 
@@ -73,7 +74,7 @@ add("bargauge", "Funnel",
     "  SUM(status = 'offer') AS \"Offer\"\nFROM applications",
     18, 4, 6, 8,
     options={"orientation": "horizontal", "displayMode": "basic", "showUnfilled": True,
-             "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}},
+             "reduceOptions": REDUCE},
     fieldConfig={"defaults": {"color": {"mode": "continuous-BlPu"}, "min": 0}, "overrides": []})
 
 add("timeseries", "Jobs discovered per day",
@@ -90,14 +91,14 @@ add("piechart", "Internship / co-op vs full-time (applications)",
     "  WHEN a.title IS NULL AND j.id IS NULL THEN 'Unknown' ELSE 'Full-time / other' END AS kind,\n"
     "  COUNT(*) AS n FROM applications a LEFT JOIN jobs j ON j.id = a.job_id GROUP BY 1",
     12, 12, 6, 8,
-    options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": True}, "pieType": "donut",
+    options={"reduceOptions": {**REDUCE, "values": True}, "pieType": "donut",
              "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"}})
 
 add("piechart", "Where jobs are",
     "SELECT COALESCE(NULLIF(TRIM(SUBSTR(location, 1, INSTR(location || ',', ',') - 1)), ''), 'Unknown') AS city, COUNT(*) AS n\n"
     "FROM jobs GROUP BY 1 ORDER BY n DESC LIMIT 8",
     18, 12, 6, 8,
-    options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": True}, "pieType": "pie",
+    options={"reduceOptions": {**REDUCE, "values": True}, "pieType": "pie",
              "legend": {"showLegend": True, "placement": "right", "displayMode": "list"}})
 
 add("table", "All applications",
@@ -107,7 +108,7 @@ add("table", "All applications",
     "  COALESCE(j.hiring_manager, '') AS \"Hiring manager\"\n"
     "FROM applications a LEFT JOIN jobs j ON j.id = a.job_id ORDER BY a.last_update_at DESC",
     0, 20, 24, 10,
-    options={"showHeader": True, "cellHeight": "sm", "footer": {"show": False}},
+    options={**TABLE, "footer": {"show": False}},
     fieldConfig={"defaults": {"custom": {"filterable": True}}, "overrides": [
         {"matcher": {"id": "byName", "options": "Status"},
          "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
@@ -118,19 +119,19 @@ add("table", "Recent status changes",
     "SELECT datetime(e.occurred_at) AS \"When (UTC)\", a.company AS Company, a.title AS Role, e.status AS Status, e.source AS Source,\n"
     "  COALESCE(e.email_subject, '') AS Email\nFROM status_events e JOIN applications a ON a.id = e.application_id\n"
     "ORDER BY e.occurred_at DESC LIMIT 50",
-    0, 30, 14, 9, options={"showHeader": True, "cellHeight": "sm"})
+    0, 30, 14, 9, options=TABLE)
 
 add("table", "Newest discovered jobs",
     "SELECT date(posted_at) AS Posted, title AS Role, company AS Company, CASE WHEN is_internship THEN 'Intern' ELSE COALESCE(employment_type,'') END AS Type,\n"
     "  location AS Location, COALESCE(hiring_manager, '') AS \"Hiring manager\", url AS Link\nFROM jobs ORDER BY discovered_at DESC LIMIT 50",
-    14, 30, 10, 9, options={"showHeader": True, "cellHeight": "sm"},
+    14, 30, 10, 9, options=TABLE,
     fieldConfig={"defaults": {}, "overrides": [{"matcher": {"id": "byName", "options": "Link"},
         "properties": [{"id": "links", "value": [{"title": "Open", "url": "${__value.raw}", "targetBlank": True}]}]}]})
 
 add("table", "Scraper runs",
     "SELECT datetime(started_at) AS \"Started (UTC)\", source AS Source, seen AS Seen, inserted AS \"New\", COALESCE(error, '') AS Error\n"
     "FROM scrape_runs ORDER BY id DESC LIMIT 20",
-    0, 39, 24, 6, options={"showHeader": True, "cellHeight": "sm"})
+    0, 39, 24, 6, options=TABLE)
 
 dash = {
     "uid": "job-tracker", "title": "Job Tracker", "tags": ["jobs"], "timezone": "browser", "schemaVersion": 39,

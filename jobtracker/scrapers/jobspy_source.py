@@ -1,13 +1,8 @@
-"""Job boards through the python-jobspy library (pip install python-jobspy).
+"""Job boards through python-jobspy, configured as "jobspy:<site>" (e.g. "jobspy:indeed").
 
-Configured as "jobspy:<site>" in [discovery] sources, e.g. "jobspy:indeed". Each site is
-its own source, so a block on one doesn't pause the others. Jobs are stored under the
-site's own name, so "jobspy:linkedin" results are recognised as the same jobs the
-built-in LinkedIn scraper finds.
-
-Heads-up: JobSpy makes its requests look like a regular browser, and Indeed's and
-LinkedIn's terms forbid scraping. JobSpy supports proxies; this tracker doesn't use
-them. A rate-limit error is treated like any other block: discovery pauses that source.
+Each site is its own source so a block on one doesn't pause the others, and jobs are stored
+under the site's own name so "jobspy:linkedin" results match the built-in LinkedIn scraper's.
+Indeed's and LinkedIn's terms forbid scraping; a rate-limit error pauses the source like any block.
 """
 from __future__ import annotations
 
@@ -15,9 +10,10 @@ import logging
 import math
 import re
 from datetime import date, datetime, timezone
+from itertools import islice
 from typing import Callable, Iterator
 
-from .base import JobPosting, SourceBlocked
+from .base import JobPosting, SourceBlocked, salary_text
 
 log = logging.getLogger(__name__)
 
@@ -50,12 +46,8 @@ def _posted(v) -> str | None:
 
 
 def _salary(r: dict) -> str | None:
-    lo, hi = _v(r.get("min_amount")), _v(r.get("max_amount"))
-    if lo is None and hi is None:
-        return None
-    rng = "-".join(f"{float(v):,.0f}" for v in (lo, hi) if v is not None)
-    return " ".join(x for x in (_v(r.get("currency")), rng,
-                                f"/{_v(r.get('interval'))}" if _v(r.get("interval")) else None) if x)
+    lo, hi = (None if v is None else float(v) for v in (_v(r.get("min_amount")), _v(r.get("max_amount"))))
+    return salary_text(lo, hi, _v(r.get("currency")), _v(r.get("interval")))
 
 
 def to_posting(site: str, r: dict, keywords: str) -> JobPosting:
@@ -64,17 +56,17 @@ def to_posting(site: str, r: dict, keywords: str) -> JobPosting:
     if prefix and ext.startswith(prefix):
         ext = ext[len(prefix):]
     jt = _v(r.get("job_type"))
-    remote = _v(r.get("is_remote"))
+    direct = _v(r.get("job_url_direct"))
     return JobPosting(
         source=site, external_id=ext, title=str(r.get("title") or ""), company=str(_v(r.get("company")) or ""),
         url=_v(r.get("job_url")), location=_v(r.get("location")), posted_at=_posted(r.get("date_posted")),
         employment_type=", ".join(t.strip().capitalize() for t in str(jt).split(",")) if jt else None,
         seniority=_v(r.get("job_level")), description=_v(r.get("description")), search_keywords=keywords,
         company_url=_v(r.get("company_url_direct")) or _v(r.get("company_url")),
-        workplace_type="Remote" if remote is True else _v(r.get("work_from_home_type")), salary=_salary(r),
-        industries=_v(r.get("company_industry")), job_function=_v(r.get("job_function")),
-        apply_type="offsite" if _v(r.get("job_url_direct")) else None,
-        extra={"job_url_direct": _v(r.get("job_url_direct")), "emails": _v(r.get("emails"))},
+        workplace_type="Remote" if _v(r.get("is_remote")) is True else _v(r.get("work_from_home_type")),
+        salary=_salary(r), industries=_v(r.get("company_industry")), job_function=_v(r.get("job_function")),
+        apply_type="offsite" if direct else None,
+        extra={"job_url_direct": direct, "emails": _v(r.get("emails"))},
     )
 
 
@@ -89,8 +81,7 @@ def _scrape_jobs(**kw):
 class JobSpySource:
     def __init__(self, site: str, *, country: str = "canada", distance_miles: int = 50,
                  fetch_description: bool = True, scrape: Callable[..., object] | None = None):
-        self.site = site
-        self.name = site
+        self.site = self.name = site
         self.country = country
         self.distance = distance_miles
         self.fetch_description = fetch_description
@@ -108,22 +99,14 @@ class JobSpySource:
             description_format="markdown", fetch_description=self.fetch_description, verbose=0,
         )
         self.page_loads += 1
-        errors = (getattr(df, "attrs", {}) or {}).get("errors") or {}
-        for site, msg in errors.items():
+        for site, msg in ((getattr(df, "attrs", {}) or {}).get("errors") or {}).items():
             text = str(msg)
             if re.search(r"\b429\b|rate.?limit|too many requests|blocked", text, re.I):
                 raise SourceBlocked(f"JobSpy {site}: {text}")
             log.warning("JobSpy %s: %s", site, text)
         rows = df.to_dict("records") if hasattr(df, "to_dict") else list(df)
-        n = 0
-        for r in rows:
-            if n >= limit:
-                return
-            p = to_posting(self.site, r, keywords)
-            if not p.title or seen(p.external_id):
-                continue
-            n += 1
-            yield p
+        postings = (to_posting(self.site, r, keywords) for r in rows)
+        yield from islice((p for p in postings if p.title and not seen(p.external_id)), max(limit, 0))
 
     def close(self) -> None:
         pass

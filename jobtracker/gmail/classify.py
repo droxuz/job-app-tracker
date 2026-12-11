@@ -1,16 +1,8 @@
-"""Rule-based classifier for job-application emails.
+"""Rule-based classifier for job-application emails (regexes tuned on real ATS mail; see tests/test_classify.py).
 
-Rules are plain regexes so you can read and tweak them. Order matters: a
-rejection often mentions "interview" or "offer" ("we're unable to extend an
-offer"), so rejections are checked first. Interview/assessment rules look for
-an actual invitation, because confirmation emails often describe the whole
-process ("Apply -> Assessment -> Interview"). For the same reason a phrase only counts when
-nothing earlier in its sentence makes it a maybe: "If we think you might be a good fit, we'll
-contact you to set up an interview" is a confirmation, not an invitation.
-
-The patterns were tuned on real ATS mail (Workday, iCIMS, Greenhouse, Ashby,
-Dayforce, SuccessFactors, Oracle, ADP, Paradox, Indeed). Add a test case in
-tests/test_classify.py when you find one it gets wrong.
+Rejections are checked first because they often mention "interview" or "offer". Interview/assessment
+phrases only count when nothing earlier in their sentence hedges them ("If you're a fit, we'll set up an
+interview" is a confirmation, not an invitation).
 """
 from __future__ import annotations
 
@@ -79,9 +71,7 @@ RULES: list[tuple[str, re.Pattern]] = [
         FLAGS)),
 ]
 
-# Words that, earlier in the same sentence, turn an invitation or a rejection into a description
-# of what might happen later. Checked only before the match, so "We'd like to schedule an
-# interview if you're still interested" is still an invitation.
+# Hedges checked only before a match in its sentence, so "... an interview if you're still interested" counts.
 HYPOTHETICAL = re.compile(
     r"\b(?:if|should (?:you|your|we|there)|once|in the event|unless|whether|might|"
     r"successful (?:candidates?|applicants?)|(?:selected|shortlisted|qualified) (?:candidates?|applicants?)|"
@@ -97,10 +87,7 @@ def _sentence_before(text: str, pos: int) -> str:
 
 def _definite_match(rx: re.Pattern, text: str) -> re.Match | None:
     """The first match of rx that isn't hedged by a condition earlier in its sentence."""
-    for m in rx.finditer(text):
-        if not HYPOTHETICAL.search(_sentence_before(text, m.start())):
-            return m
-    return None
+    return next((m for m in rx.finditer(text) if not HYPOTHETICAL.search(_sentence_before(text, m.start()))), None)
 
 
 ATS_DOMAINS = (
@@ -173,9 +160,7 @@ def _clean_company(s: str | None) -> str | None:
     if re.search(r"\b(your|update|regarding|status|thank|thanks|application|applying|position|role|interview|"
                  r"invitation|next steps|assessment|offer|congratulations|hi|hello|dear|received|journey)\b", s, re.I):
         return None
-    if TITLEISH.search(s):  # "Thank you for applying to Software Development Intern" names a role, not a company
-        return None
-    if len(s) < 2 or s.lower() in _GENERIC:
+    if TITLEISH.search(s) or len(s) < 2 or s.lower() in _GENERIC:  # TITLEISH: names a role, not a company
         return None
     return s[:80]
 
@@ -187,37 +172,41 @@ def _clean_title(s: str | None) -> str | None:
     s = re.sub(r"^(the|a|an|our)\s+", "", s, flags=re.I)
     s = re.sub(r"\s*(?:-\s*)?(?:Preferred Candidate/)?(?:JR\d+|R_\d+)$", "", s).strip(" -/")
     s = re.sub(r"^(?:JR|R_)\d+\s+|\s*\(Fill Date:[^)]*\)", "", s).strip(" -")
-    # "Your application for Software Engineer co-op is on its way"
     s = re.sub(r"\s+(?:is on (?:its|the) way|(?:has been|was|is being) (?:received|submitted|sent|reviewed))$", "",
                s, flags=re.I)
-    if len(s) < 3 or len(s) > 110 or s.lower() in {"position", "role", "job", "opportunity", "application"}:
-        return None
-    if re.search(r"\b(your|we|thank|hello|dear)\b", s, re.I):
+    if (len(s) < 3 or len(s) > 110 or s.lower() in {"position", "role", "job", "opportunity", "application"}
+            or re.search(r"\b(your|we|thank|hello|dear)\b", s, re.I)):
         return None
     return s
+
+
+def _on_domain(domain: str, domains: tuple[str, ...]) -> bool:
+    return any(domain == d or domain.endswith("." + d) for d in domains)
+
+
+def _short_name(s: str) -> str:
+    return s.upper() if len(s) <= 4 else s.capitalize()
 
 
 def company_from_sender(sender: str) -> str | None:
     name, addr = parseaddr(sender or "")
     local, _, domain = addr.lower().partition("@")
-    if name and " at " in name:                                   # "People & Culture at TELUS"
+    if " at " in name:  # "People & Culture at TELUS"
         name = name.rsplit(" at ", 1)[1]
-    if name and re.search(r"contact|notification|do.?not.?reply|pour vous|^alex ", name, re.I):
-        name = ""                                                 # display name says nothing about the employer
-    if name:
+    if name and not re.search(r"contact|notification|do.?not.?reply|pour vous|^alex ", name, re.I):
         cleaned = _clean_company(name)
         if cleaned and not any(d.split(".")[0] in cleaned.lower() for d in ATS_DOMAINS):
             return cleaned
-    if any(domain == d or domain.endswith("." + d) for d in TENANT_ATS):
-        tenant = re.split(r"[+.]", local)[0]
-        tenant = re.sub(r"(hr|careers|recruit\w*|notifications?)$", "", tenant)
+    if _on_domain(domain, TENANT_ATS):
+        tenant = re.sub(r"(hr|careers|recruit\w*|notifications?)$", "", re.split(r"[+.]", local)[0])
         if len(tenant) >= 2 and tenant not in {"no", "noreply", "notify", "donotreply"}:
-            return tenant.upper() if len(tenant) <= 4 else tenant.capitalize()
-    if domain and not any(domain == d or domain.endswith("." + d) for d in ATS_DOMAINS):
-        parts = domain.split(".")
-        core = parts[-3] if len(parts) >= 3 and parts[-2] in {"co", "com"} and len(parts[-1]) == 2 else parts[-2] if len(parts) >= 2 else parts[0]
-        return core.upper() if len(core) <= 4 else core.capitalize()
-    return None
+            return _short_name(tenant)
+    if not domain or _on_domain(domain, ATS_DOMAINS):
+        return None
+    parts = domain.split(".")
+    if len(parts) >= 3 and parts[-2] in {"co", "com"} and len(parts[-1]) == 2:  # example.co.uk
+        return _short_name(parts[-3])
+    return _short_name(parts[-2] if len(parts) >= 2 else parts[0])
 
 
 def extract_company_title(subject: str, body: str, sender: str) -> tuple[str | None, str | None]:
@@ -235,38 +224,29 @@ def extract_company_title(subject: str, body: str, sender: str) -> tuple[str | N
         if company:
             break
     if not company:
-        for pat in BODY_COMPANY:
-            for m in re.finditer(pat, body[:3000]):
-                company = _clean_company(m.group("c"))
-                if company:
-                    break
-            if company:
-                break
+        company = next((c for pat in BODY_COMPANY for m in re.finditer(pat, body[:3000])
+                        if (c := _clean_company(m.group("c")))), None)
     if not company:
         company = company_from_sender(sender)
     if not title:
         for i, pat in enumerate(TITLE_PATTERNS):
-            src = subject if i < 4 else f"{subject}\n{body[:2000]}"
-            m = re.search(pat, src, re.I | re.M)
-            if m:
-                title = _clean_title(m.group("t"))
-                if title and i == 1 and not TITLEISH.search(title):  # "Thank you for applying to Shopify"
-                    title = None
-                if title:
-                    break
+            m = re.search(pat, subject if i < 4 else f"{subject}\n{body[:2000]}", re.I | re.M)
+            title = _clean_title(m.group("t")) if m else None
+            if title and i == 1 and not TITLEISH.search(title):  # "Thank you for applying to Shopify"
+                title = None
+            if title:
+                break
     return company, title
 
 
 def classify(subject: str, body: str, sender: str = "") -> Classification | None:
     body = body or ""
-    text = f"{subject}\n{body}"
-    head = f"{subject}\n{body[:600]}"
+    text, head = f"{subject}\n{body}", f"{subject}\n{body[:600]}"
     if NOISE.search(head) and not re.search(r"your application|thank(s| you) for applying|unfortunately|interview", head, re.I):
         return None
     for status, rx in RULES:
         m = rx.search(text) if status == "applied" else _definite_match(rx, text)
-        if not m:
-            continue
-        company, title = extract_company_title(subject, body, sender)
-        return Classification(status=status, company=company, title=title, reason=m.group(0)[:80])
+        if m:
+            company, title = extract_company_title(subject, body, sender)
+            return Classification(status=status, company=company, title=title, reason=m.group(0)[:80])
     return None
