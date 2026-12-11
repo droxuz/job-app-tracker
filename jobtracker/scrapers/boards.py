@@ -1,13 +1,9 @@
-"""Company career boards through the public job-board feeds their hiring systems publish.
+"""Company career boards through the public JSON feeds their hiring systems publish.
 
-Greenhouse, Lever and Ashby each publish a company's open jobs as public JSON, meant
-for showing them on other sites. Workday career sites load their listings from a JSON
-endpoint on the company's own myworkdayjobs.com site. Nothing here signs in or gets
-around anything, so these feeds don't get the blocks LinkedIn gives scrapers.
-
-Each board lists all of a company's openings, so jobs are kept only if they match
-[discovery.boards] title_keywords and locations, were posted within max_age_days,
-and aren't in the database yet. Every company is fetched once per run.
+Greenhouse, Lever and Ashby publish each company's open jobs as public JSON; Workday sites
+load listings from a JSON endpoint on the company's myworkdayjobs.com site. Nothing signs in.
+Every company is fetched once per run; jobs are kept if they match [discovery.boards]
+title_keywords and locations, are within max_age_days, and aren't in the database yet.
 
     [[discovery.companies]]
     url = "https://jobs.ashbyhq.com/wealthsimple/1234-abcd"   # any job or board link; ats + slug are worked out
@@ -31,10 +27,11 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from typing import Callable, Iterator
 from urllib.parse import urlparse
 
-from .base import JobPosting, SourceBlocked
+from .base import JobPosting, SourceBlocked, salary_text
 
 log = logging.getLogger(__name__)
 USER_AGENT = "job-app-tracker/1.0 (personal job tracker)"
@@ -76,25 +73,13 @@ def workday_posted(text: str | None, now: datetime | None = None) -> datetime | 
     return now - timedelta(days=int(m.group(1))) if m else None
 
 
-def _salary_text(lo, hi, currency, interval) -> str | None:
-    if lo is None and hi is None:
-        return None
-    rng = "-".join(f"{v:,.0f}" for v in (lo, hi) if v is not None)
-    return " ".join(x for x in (currency, rng, f"/{interval}" if interval else None) if x)
-
-
-# ---- one parser per hiring system: raw feed -> list of JobPosting (unfiltered) ----
-
 def parse_greenhouse(company: dict, data: dict) -> list[JobPosting]:
-    out = []
-    for j in data.get("jobs", []):
-        out.append(JobPosting(
-            source="boards", external_id=f"greenhouse:{company['slug']}:{j['id']}", title=j.get("title", ""),
-            company=company.get("name") or j.get("company_name") or company["slug"], url=j.get("absolute_url"),
-            location=(j.get("location") or {}).get("name"),
-            posted_at=_iso(_parse_time(j.get("first_published") or j.get("updated_at"))),
-            description=html_to_text(j.get("content")), apply_type="offsite"))
-    return out
+    return [JobPosting(
+        source="boards", external_id=f"greenhouse:{company['slug']}:{j['id']}", title=j.get("title", ""),
+        company=company.get("name") or j.get("company_name") or company["slug"], url=j.get("absolute_url"),
+        location=(j.get("location") or {}).get("name"),
+        posted_at=_iso(_parse_time(j.get("first_published") or j.get("updated_at"))),
+        description=html_to_text(j.get("content")), apply_type="offsite") for j in data.get("jobs", [])]
 
 
 def parse_lever(company: dict, data: list) -> list[JobPosting]:
@@ -108,7 +93,7 @@ def parse_lever(company: dict, data: list) -> list[JobPosting]:
             posted_at=_iso(_parse_time(j.get("createdAt"))), employment_type=cat.get("commitment"),
             job_function=cat.get("team"), description=j.get("descriptionPlain"),
             workplace_type={"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site"}.get(j.get("workplaceType")),
-            salary=_salary_text(sal.get("min"), sal.get("max"), sal.get("currency"), sal.get("interval")),
+            salary=salary_text(sal.get("min"), sal.get("max"), sal.get("currency"), sal.get("interval")),
             apply_type="offsite"))
     return out
 
@@ -210,8 +195,7 @@ def parse_workday(company: dict, data: dict, now: datetime | None = None) -> lis
 
 
 class BoardsSource:
-    """discovery calls search() once per [[discovery.searches]] entry; boards ignore the
-    keywords (they use title_keywords/locations instead) and fetch each company only once."""
+    """Boards ignore search keywords (they filter on title_keywords/locations) and fetch each company once."""
 
     name = "boards"
     uses_searches = False
@@ -227,7 +211,6 @@ class BoardsSource:
         self.page_loads = 0
         self._postings: list[JobPosting] | None = None
 
-    # ---- HTTP ----
     def _fetch(self, url: str, body: dict | None = None):
         if self.page_loads:
             time.sleep(random.uniform(*self.delay))
@@ -287,15 +270,13 @@ class BoardsSource:
     def search(self, keywords: str, location: str, *, max_age_days: int = 7, limit: int = 10,
                seen: Callable[[str], bool] = lambda _id: False, **_filters) -> Iterator[JobPosting]:
         cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
-        n = 0
-        for p in self._all(max_age_days):
-            if n >= limit:
-                return
+
+        def fresh(p: JobPosting) -> bool:
             posted = p.posted_datetime()
-            if (posted and posted < cutoff) or not self.wanted(p) or seen(p.external_id):
-                continue
+            return not (posted and posted < cutoff) and self.wanted(p) and not seen(p.external_id)
+
+        for p in islice(filter(fresh, self._all(max_age_days)), max(limit, 0)):
             p.search_keywords = "company boards"
-            n += 1
             yield p
 
     def close(self) -> None:

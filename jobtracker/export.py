@@ -25,6 +25,7 @@ SELECT e.id, a.company, a.title, e.status, e.occurred_at, e.source, e.email_subj
 FROM status_events e JOIN applications a ON a.id = e.application_id
 ORDER BY e.occurred_at DESC
 """
+SQL = {"applications": APP_SQL, "jobs": JOB_SQL, "events": EVENT_SQL}
 
 
 def _rows(conn, sql):
@@ -33,8 +34,7 @@ def _rows(conn, sql):
 
 
 def to_csv(conn, what: str = "applications") -> str:
-    sql = {"applications": APP_SQL, "jobs": JOB_SQL, "events": EVENT_SQL}[what]
-    head, rows = _rows(conn, sql)
+    head, rows = _rows(conn, SQL[what])
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(head)

@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from .base import JobPosting, JobSource, PageBudgetExhausted, SignInWall, SourceBlocked, is_internship
 
@@ -12,8 +13,6 @@ def make_source(name: str, discovery_cfg: dict, base_path=None):
 
         state = discovery_cfg["storage_state"] or None
         if state and base_path is not None:
-            from pathlib import Path
-
             p = Path(state)
             state = str(p if p.is_absolute() else Path(base_path) / p)
         return LinkedInSource(

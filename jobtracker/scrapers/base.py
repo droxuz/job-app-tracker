@@ -1,9 +1,4 @@
-"""Pluggable job sources.
-
-A source yields JobPosting objects; discovery.py handles the daily cap, the
-7-day window, de-duplication and storage. To add Indeed, a company careers page,
-or an RSS feed, subclass JobSource and register it in SOURCES.
-"""
+"""Pluggable job sources: each yields JobPostings; discovery.py handles caps, dedup and storage."""
 from __future__ import annotations
 
 import re
@@ -17,8 +12,7 @@ class SourceBlocked(RuntimeError):
 
 
 class SignInWall(SourceBlocked):
-    """A sign-in page instead of results. For guests LinkedIn shows these at random, and
-    loading the same page again a minute or two later usually works."""
+    """A sign-in page LinkedIn shows guests at random; reloading a minute or two later usually works."""
 
 
 class PageBudgetExhausted(RuntimeError):
@@ -34,7 +28,7 @@ class JobPosting:
     url: str | None = None
     location: str | None = None
     posted_at: str | None = None          # ISO-8601 UTC
-    employment_type: str | None = None    # Internship, Full-time, ...
+    employment_type: str | None = None
     seniority: str | None = None
     hiring_manager: str | None = None
     hiring_manager_title: str | None = None
@@ -72,16 +66,21 @@ _INTERN_RE = re.compile(r"\b(intern|interns|internship|co-?op|coop|student|place
 
 
 def mentions_internship(text: str | None) -> bool:
-    """True for search keywords or a title like "software engineer intern" or "IT co-op"."""
     return bool(text and _INTERN_RE.search(text))
 
 
 def is_internship(title: str | None, employment_type: str | None = None, seniority: str | None = None) -> bool:
-    if employment_type and "intern" in employment_type.lower():
-        return True
-    if seniority and "intern" in seniority.lower():
+    if any(v and "intern" in v.lower() for v in (employment_type, seniority)):
         return True
     return mentions_internship(title)
+
+
+def salary_text(lo, hi, currency, interval) -> str | None:
+    """'CAD 50,000-70,000 /year' from a numeric range; None when there's no amount."""
+    if lo is None and hi is None:
+        return None
+    rng = "-".join(f"{v:,.0f}" for v in (lo, hi) if v is not None)
+    return " ".join(x for x in (currency, rng, f"/{interval}" if interval else None) if x)
 
 
 class JobSource(Protocol):
