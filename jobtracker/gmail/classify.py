@@ -118,6 +118,8 @@ SUBJECT_COMPANY = [
     (rf"\bYour {COMPANY} (?:[Jj]ob |[Cc]o-op )?[Aa]pplication", 0),
     (rf"journey with {COMPANY}", 0),
     (r"(?:interview|assessment|offer)\b[^|:]*? (?:with|at|from) (?P<c>.+?)$", re.I),
+    # "T&T - Cyber - Co-op/Intern 2027 (136083) at Deloitte": only when the part before "at" names a role
+    (rf"^(?=[^|:]*?{TITLEISH.pattern}[^|:]* at )(?P<t>[^|:]+?)(?: \(\w+\))? at (?P<c>[^|:]+?)$", re.I),
     (rf"^(?:Re: |Fwd?: )?{COMPANY}(?: Careers)? ?[-|:] ", 0),                               # "Intuit | Update", "TD Careers: ..."
 ]
 
@@ -140,6 +142,7 @@ TITLE_PATTERNS = [  # the first four only look at the subject
     r"for the (?:role of )?(?P<t>.+?) (?:position|role|job)\b",
     r"(?:co-?op )?role: (?P<t>[^\n]+?)\.(?: |$)",
     r"job application for (?P<t>.+?)(?: - \d+)?(?:\.|$)",
+    r"application (?:to|for) the (?:position|role) of (?P<t>[^\n]+?)(?: \((?:reference|req|job)[^)]*\))?(?:\.|\n|$)",
     r"application for (?:the )?(?P<t>.+?)(?: - (?:JR|R_)?\d+)?(?:\.|$)",
 ]
 

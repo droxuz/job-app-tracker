@@ -118,6 +118,18 @@ def test_unknown_top_level_key_rejected(tmp_path):
         load(p)
 
 
+def test_query_matches_content_not_senders(tmp_path):
+    from jobtracker.config import _OLD_GMAIL_QUERY, GMAIL_QUERY, load
+
+    assert '"thank you for your application"' in GMAIL_QUERY and "-from:(jobalerts-noreply@linkedin.com" in GMAIL_QUERY
+    # A config.toml copied from the old example still carries the sender-list query; it gets the new one.
+    p = tmp_path / "config.toml"
+    p.write_text("[gmail]\nquery = '%s'\n" % _OLD_GMAIL_QUERY)
+    assert load(p).gmail["query"] == GMAIL_QUERY
+    p.write_text("[gmail]\nquery = 'label:jobs'\n")
+    assert load(p).gmail["query"] == "label:jobs"
+
+
 def test_search_window():
     g = dict(GMAIL_DEFAULTS)
     assert sync.search_window(g, None) == "newer_than:180d"                        # first sync

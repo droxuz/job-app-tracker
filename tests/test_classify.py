@@ -76,6 +76,18 @@ REAL = [
      "Contact People | Pour vous Notification <ContactPeople@intact.net>", "applied", "Intact", "AI Developer – 4-Month Internship/Co-op (Winter 2027)"),
     ("Your Application for DevOps Intern (September 2026 12 Months) at SOTI", "Thank you for your application to the DevOps Intern position at SOTI.",
      "SOTI Workday Notifications <soti@myworkday.com>", "applied", "SOTI", "DevOps Intern (September 2026 12 Months)"),
+    # Employers mailing from their own domain, not an ATS.
+    ("T&T - Cyber  - Co-op/Intern 2027 - Multiple Locations (136083) at Deloitte",
+     "Hello Andrew\n\nThank you for your application to the position of T&T - Cyber - Co-op/Intern 2027 - Multiple "
+     "Locations (reference code 136083)\n\nWe are so excited that you are interested in joining our team!",
+     "Deloitte Canada Careers <noreply@deloitte.ca>", "applied", "Deloitte",
+     "T&T - Cyber - Co-op/Intern 2027 - Multiple Locations"),
+    ("Update on your application", "Hello Andrew\n\nThank you for your application to the position of Data Analyst "
+     "(reference code 1201)\n\nUnfortunately, we will not be moving forward.",
+     "Deloitte Canada Careers <noreply@deloitte.ca>", "rejected", "Deloitte Canada", "Data Analyst"),
+    ("Update on your application", "Hello Andrew\n\nThank you for your application to the position of Software "
+     "Engineer (AI/ML) (reference code 1202)\n\nWe will be in touch.",
+     "Deloitte Canada Careers <noreply@deloitte.ca>", "applied", "Deloitte Canada", "Software Engineer (AI/ML)"),
 ]
 
 
@@ -99,3 +111,9 @@ def test_title_drops_status_phrase_from_subject():
     c = classify("Your application for Software Engineer co-op is on its way",
                  "Thank you for applying to the Software Engineer co-op.", "generac@myworkday.com")
     assert c.title == "Software Engineer co-op"
+
+
+def test_account_created_mail_ignored():
+    assert classify("Deloitte Canada career site account created",
+                    "Hello Andrew , Your candidate account has been created. You can login to the Deloitte Canada "
+                    "career site after you have activated your account.", "noreply@deloitte.ca") is None
