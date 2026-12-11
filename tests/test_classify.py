@@ -85,6 +85,9 @@ REAL = [
     ("Update on your application", "Hello Andrew\n\nThank you for your application to the position of Data Analyst "
      "(reference code 1201)\n\nUnfortunately, we will not be moving forward.",
      "Deloitte Canada Careers <noreply@deloitte.ca>", "rejected", "Deloitte Canada", "Data Analyst"),
+    ("Update on your application", "Hello Andrew\n\nThank you for your application to the position of Software "
+     "Engineer (AI/ML) (reference code 1202)\n\nWe will be in touch.",
+     "Deloitte Canada Careers <noreply@deloitte.ca>", "applied", "Deloitte Canada", "Software Engineer (AI/ML)"),
 ]
 
 

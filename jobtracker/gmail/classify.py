@@ -142,7 +142,7 @@ TITLE_PATTERNS = [  # the first four only look at the subject
     r"for the (?:role of )?(?P<t>.+?) (?:position|role|job)\b",
     r"(?:co-?op )?role: (?P<t>[^\n]+?)\.(?: |$)",
     r"job application for (?P<t>.+?)(?: - \d+)?(?:\.|$)",
-    r"application (?:to|for) the (?:position|role) of (?P<t>[^\n(]+?)(?: \((?:reference|req|job)[^)]*\))?(?:\.|\n|$)",
+    r"application (?:to|for) the (?:position|role) of (?P<t>[^\n]+?)(?: \((?:reference|req|job)[^)]*\))?(?:\.|\n|$)",
     r"application for (?:the )?(?P<t>.+?)(?: - (?:JR|R_)?\d+)?(?:\.|$)",
 ]
 
