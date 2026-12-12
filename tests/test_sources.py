@@ -52,6 +52,26 @@ def test_jobspy_maps_rows_and_skips_known():
     assert calls[0]["country_indeed"] == "canada" and calls[0]["site_name"] == ["indeed"]
 
 
+def test_jobspy_pages_past_known_postings():
+    """The first page is all postings saved earlier, so the search reads on with an offset."""
+    rows, calls = [jobspy_row(i) for i in range(100)], []
+
+    def scrape(**kw):
+        calls.append(kw)
+        return DF(rows[kw["offset"]:kw["offset"] + kw["results_wanted"]])
+
+    src = JobSpySource("indeed", scrape=scrape)
+    jobs = list(src.search("x", "y", limit=3, seen=lambda e: int(e[3:]) < 25, job_type=["I"]))
+    assert [j.external_id for j in jobs] == ["in-25", "in-26", "in-27"]
+    assert [c["offset"] for c in calls] == [0, 10, 20] and src.page_loads == 3
+    assert all(c["job_type"] == "internship" for c in calls)  # every page keeps the filter
+
+    calls.clear()
+    src = JobSpySource("indeed", max_results_per_search=30, scrape=scrape)
+    assert list(src.search("x", "y", limit=3, seen=lambda e: True)) == []
+    assert [c["offset"] for c in calls] == [0, 10, 20]  # stops at max_results_per_search
+
+
 def test_jobspy_linkedin_ids_match_builtin_scraper():
     src = JobSpySource("linkedin", scrape=lambda **kw: DF([jobspy_row(1, id="li-4012345678", site="linkedin")]))
     assert next(src.search("x", "y")).external_id == "4012345678"

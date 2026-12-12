@@ -31,6 +31,7 @@ JOBSPY_DEFAULTS = {
     "country": "canada",
     "distance_miles": 50,
     "fetch_description": True,
+    "max_results_per_search": 150,  # how deep to page past postings already saved
 }
 
 # Company boards list every opening, so they're filtered here. Empty = keep everything.
