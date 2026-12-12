@@ -1,7 +1,7 @@
 # Application profile
 
-Copy to `resumes/profile.md` and fill in. `/apply` only uses answers written here; anything
-missing is left blank and listed for you at the end, never guessed.
+Copy to `resumes/profile.md` and fill in. `/tailor` only uses facts written here (and in your
+resume); it never guesses.
 
 ## Contact
 - Full name:

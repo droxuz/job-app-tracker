@@ -1,4 +1,5 @@
 """The apply queue: discovered postings not yet marked (see STATES) and with no matching sent application.
+/tailor reads it and writes a tailored resume and cover letter from each scraped description.
 
 Run gmail-sync before building the queue so applications you sent by hand are already known.
 """
@@ -8,17 +9,10 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from .. import db
-from .pace import site_for
 
-STATES = ("prepared", "handoff", "skipped", "applied")
-NEEDS_ACCOUNT = ("myworkdayjobs.com", "taleo.net", "successfactors", "icims.com", "oraclecloud.com")
-NOTES = (("internship", "internship"), ("needs_account", "needs an account"),
-         ("linkedin_handoff", "LinkedIn: you fill the form"), ("applied_there_before", "applied here before"))
-
-
-def linkedin_handoff(url: str, apply_type: str | None) -> bool:
-    # LinkedIn's terms forbid automating your account, so Easy Apply forms go to you; "offsite" ones don't.
-    return "linkedin.com" in (url or "") and apply_type != "offsite"
+# prepared = resume and cover letter tailored. Older rows may still say "handoff" (the removed form-filling flow).
+STATES = ("prepared", "skipped", "applied")
+NOTES = (("internship", "internship"), ("applied_there_before", "applied here before"))
 
 
 def _sent(conn, company: str):
@@ -45,15 +39,10 @@ def build(conn, *, limit: int = 50, max_age_days: int = 14) -> list[dict]:
     for j in rows:
         if already_applied(conn, j):
             continue
-        url = j["url"] or ""
         out.append({
             "job_id": j["id"], "company": j["company"], "title": j["title"], "location": j["location"],
-            "url": url, "source": j["source"], "posted_at": j["posted_at"], "internship": bool(j["is_internship"]),
-            "employment_type": j["employment_type"], "apply_type": j["apply_type"],
-            "needs_account": any(s in url for s in NEEDS_ACCOUNT),
-            "linkedin_handoff": linkedin_handoff(url, j["apply_type"]),
-            # a board you sign in to that may host the form itself (Indeed Apply): ask `pace` first
-            "paced_site": site_for(url) if j["apply_type"] != "offsite" else None,
+            "url": j["url"] or "", "source": j["source"], "posted_at": j["posted_at"], "internship": bool(j["is_internship"]),
+            "employment_type": j["employment_type"],
             "applied_there_before": sorted({a["title"] or "(role not known)" for a in _sent(conn, j["company"])}),
             "description": (j["description"] or "")[:4000],
         })

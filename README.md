@@ -5,7 +5,7 @@ A personal job search pipeline:
 1. **Discover**: each morning a Playwright scraper pulls 5 to 10 new LinkedIn postings from the last 7 days for your saved searches. For each one it records the title, company, location, posted time, internship vs full-time, work mode (remote/hybrid/on-site), pay when stated, applicant count, whether it's Easy Apply, industry, and the hiring manager when LinkedIn shows one.
 2. **Track**: a Gmail sync reads application emails (confirmations, assessments, interviews, offers, rejections) and moves each application's status forward on its own.
 3. **See**: a small web app to browse, edit and export applications (Excel/CSV), and a Grafana dashboard for the numbers.
-4. **Apply (later)**: `jobtracker/apply/` holds the hook for auto-apply. Nothing gets submitted today.
+4. **Tailor**: `/tailor` in Claude Code writes a tailored resume and cover letter from each queued posting's scraped description. You apply yourself.
 
 Everything is stored in one SQLite file, `data/jobtracker.db`.
 
@@ -114,17 +114,19 @@ docker compose up -d              # http://localhost:3000  (anonymous viewing on
 ```
 The datasource and the **Job Tracker** dashboard load automatically. Panels: tracked/applied/response rate/interviews/offers, applications per week, current status, a funnel, jobs discovered per day (intern vs full-time), internship share, locations, a filterable applications table, recent status changes, newest jobs, and scraper runs. To change panels, edit `grafana/build_dashboard.py` and run it again.
 
-### 6. Applying with Claude (you press submit)
+### 6. Tailored resumes and cover letters with Claude
 
-1. Put your resume in `resumes/` as `base.tex` (LaTeX, best) or `base.md`, plus `base.pdf`, and copy `resumes/profile.example.md` to `resumes/profile.md` and fill it in. The folder is git-ignored. Extra versions go next to it as `base-<version>`, e.g. `base-data.tex`; `/apply 10 data` uses that one, plain `/apply 10` lets Claude pick per posting. See `resumes/README.md`.
-2. After the morning run, open the repo in Claude Code (CLI or the desktop app's Code tab) with a browser connected, and run:
+1. Put your resume in `resumes/` as `base.tex` (LaTeX, best) or `base.md`, plus `base.pdf`, and copy `resumes/profile.example.md` to `resumes/profile.md` and fill it in. The folder is git-ignored. Extra versions go next to it as `base-<version>`, e.g. `base-data.tex`; `/tailor 5 data` uses that one, plain `/tailor 5` lets Claude pick per posting. See `resumes/README.md`.
+2. After the morning run, open the repo in Claude Code and run:
    ```
-   /apply 10
+   /tailor 5
    ```
-   The command lives in `.claude/commands/apply.md`. For each posting in the apply queue, Claude opens the posting, writes a tailored resume to `resumes/tailored/` by rewording and reordering what's in your base resume (never adding to it), fills in the form from `profile.md`, and **stops on the final review page**. LinkedIn Easy Apply postings are the exception: LinkedIn's terms forbid automating your account, so Claude only tailors the resume, leaves the posting open and marks it `handoff` for you to fill in (a LinkedIn posting that links to the company's site is filled in there as usual). Indeed's own "Apply now" forms are filled in only if you're signed in to Indeed, and at most one every 2 to 3 minutes (`python -m jobtracker pace`). If Indeed shows a human check, Claude backs off 10 minutes and doubles the gap; after a second check that day it hands the remaining Indeed Apply postings to you until tomorrow. It never submits, signs in, creates accounts or solves captchas, and it leaves any question your profile doesn't answer blank. Then it gives you a table of tabs to review and anything that needs you.
-3. Submit the ones you're happy with. The confirmation email marks the application as applied at the next Gmail sync, or run `python -m jobtracker mark --job-id N --state applied` right away.
+   The command lives in `.claude/commands/tailor.md`. For each posting in the queue, Claude works from the description the scraper saved (no browser), writes a tailored resume to `resumes/tailored/` by rewording and reordering what's in your base resume (never adding to it), and writes a short cover letter next to it (`<job id>-<company>-cover.md`). To keep token use down it copies the base resume and edits only a few lines per posting. It marks each one `prepared`, or `skipped` when the description shows it isn't a fit.
+3. Apply yourself with those files. The confirmation email marks the application as applied at the next Gmail sync, or run `python -m jobtracker mark --job-id N --state applied` right away.
 
-The queue is every discovered posting from the last 14 days that isn't marked `prepared`, `handoff`, `skipped` or `applied`, and has no application for the same company and role at "applied" or later (Gmail sync is what records those). A different role at a company you've already applied to stays in the queue, marked "applied here before". `python -m jobtracker apply-queue` prints it any time.
+Claude doesn't fill in application forms. Job boards' bot detection (Indeed's Cloudflare check, for one) stopped that from working reliably, so it was removed.
+
+The queue is every discovered posting from the last 14 days that isn't marked `prepared`, `skipped` or `applied` (or `handoff`, from the old form-filling flow), and has no application for the same company and role at "applied" or later (Gmail sync is what records those). A different role at a company you've already applied to stays in the queue, marked "applied here before". `python -m jobtracker apply-queue` prints it any time.
 
 **Volume.** For 50 to 100 postings a day, raise `max_jobs_per_day` and keep LinkedIn's share small with `source_caps`, so most of the volume comes from Indeed and your company boards:
 ```toml
@@ -133,7 +135,6 @@ source_caps = { linkedin = 10, "jobspy:linkedin" = 10 }
 ```
 LinkedIn jobs count together whichever of the two found them.
 
-`jobtracker/apply/__init__.py` still has the `Applier` hook for scripted appliers. None is registered.
 
 ## Configuration
 
@@ -155,7 +156,7 @@ jobtracker/
   scrapers/           JobSource protocol, LinkedIn (Playwright), JobSpy, company boards
   gmail/              classifier + Gmail API sync
   web/                Flask app, templates, CSS
-  apply/              auto-apply hook
+  apply/              the queue /tailor reads, and mark
   export.py           Excel / CSV
 grafana/              provisioning + dashboard (generated by build_dashboard.py)
 scripts/              daily runner + Windows Task Scheduler setup

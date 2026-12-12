@@ -43,32 +43,14 @@ def test_queue_skips_applied_and_marked(tmp_path):
         assert [x["job_id"] for x in queue.build(conn)] == [b]
 
 
-def test_needs_account_flag(tmp_path):
+def test_old_handoff_rows_stay_out_of_the_queue(tmp_path):
     with db.session(tmp_path / "t.db") as conn:
-        db.upsert_job(conn, JobPosting("boards", "w1", "Dev Intern", "TD", posted_at=RECENT,
-                                       url="https://td.wd3.myworkdayjobs.com/TD/job/x").to_row())
-        assert queue.build(conn)[0]["needs_account"]
-
-
-def test_linkedin_easy_apply_is_handed_off(tmp_path):
-    with db.session(tmp_path / "t.db") as conn:
-        easy, _ = db.upsert_job(conn, JobPosting("linkedin", "1", "Data Intern", "RBC", posted_at=RECENT,
-                                                 url="https://www.linkedin.com/jobs/view/1",
-                                                 apply_type="easy_apply").to_row())
-        unknown, _ = db.upsert_job(conn, JobPosting("jobspy:linkedin", "2", "Dev Intern", "Bell", posted_at=RECENT,
-                                                    url="https://www.linkedin.com/jobs/view/2").to_row())
-        offsite, _ = db.upsert_job(conn, JobPosting("linkedin", "3", "QA Intern", "CIBC", posted_at=RECENT,
-                                                    url="https://www.linkedin.com/jobs/view/3",
-                                                    apply_type="offsite").to_row())
-        board, _ = db.upsert_job(conn, JobPosting("boards", "4", "SWE Intern", "Wealthsimple", posted_at=RECENT,
-                                                  url="https://jobs.ashbyhq.com/ws/4", apply_type="offsite").to_row())
-        flags = {q["job_id"]: q["linkedin_handoff"] for q in queue.build(conn)}
-        assert flags == {easy: True, unknown: True, offsite: False, board: False}
-        assert "LinkedIn: you fill the form" in queue.to_markdown(queue.build(conn))
-
-        queue.mark(conn, easy, "handoff", resume="resumes/tailored/1-rbc.tex", note="LinkedIn Easy Apply")
-        assert easy not in [q["job_id"] for q in queue.build(conn)]
-        assert conn.execute("SELECT COUNT(*) FROM applications WHERE job_id=?", (easy,)).fetchone()[0] == 0
+        j = add_job(conn, "1", "RBC", "Data Intern")
+        conn.execute("UPDATE jobs SET apply_state='handoff' WHERE id=?", (j,))
+        assert queue.build(conn) == []
+        import pytest
+        with pytest.raises(ValueError):
+            queue.mark(conn, j, "handoff")
 
 
 class Many:
@@ -135,45 +117,6 @@ def test_queue_not_written_when_gmail_sync_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(gsync, "sync_gmail", lambda cfg: {"stopped_early": True})
     cli.main(["--config", str(cfgfile), "daily"])
     assert not (tmp_path / "apply_queue.md").exists()
-
-
-def test_indeed_pacing_and_backoff(tmp_path):
-    from jobtracker.apply import pace
-
-    class Fixed:
-        @staticmethod
-        def uniform(a, b):
-            return 2.5
-
-    t0 = datetime(2026, 12, 10, 15, 0, tzinfo=timezone.utc)   # 10:00 in Toronto
-    at = lambda minutes: t0 + timedelta(minutes=minutes)  # noqa: E731
-    with db.session(tmp_path / "t.db") as conn:
-        assert pace.check(conn, "indeed", now=at(0), rng=Fixed) == ("go", 0)
-        assert pace.check(conn, "indeed", now=at(1), rng=Fixed) == ("wait", 90)
-        assert pace.check(conn, "indeed", now=at(2.5), rng=Fixed) == ("go", 0)
-
-        # first check today: 10 minutes off, then gaps double to 5 minutes
-        assert pace.challenge(conn, "indeed", now=at(3)) == ("wait", 600)
-        assert pace.check(conn, "indeed", now=at(12), rng=Fixed)[0] == "wait"
-        assert pace.check(conn, "indeed", now=at(13), rng=Fixed) == ("go", 0)
-        assert pace.check(conn, "indeed", now=at(17), rng=Fixed)[0] == "wait"
-        assert pace.check(conn, "indeed", now=at(18), rng=Fixed) == ("go", 0)
-
-        # second check today: hand off until tomorrow (local day)
-        assert pace.challenge(conn, "indeed", now=at(19)) == ("handoff", 0)
-        assert pace.check(conn, "indeed", now=at(600), rng=Fixed) == ("handoff", 0)
-        assert pace.check(conn, "indeed", now=at(60 * 15), rng=Fixed) == ("go", 0)   # 01:00 next day
-
-
-def test_queue_flags_indeed_apply(tmp_path):
-    with db.session(tmp_path / "t.db") as conn:
-        hosted, _ = db.upsert_job(conn, JobPosting("indeed", "a", "Data Intern", "Loblaw", posted_at=RECENT,
-                                                   url="https://ca.indeed.com/viewjob?jk=a").to_row())
-        offsite, _ = db.upsert_job(conn, JobPosting("indeed", "b", "Dev Intern", "Rogers", posted_at=RECENT,
-                                                    url="https://ca.indeed.com/viewjob?jk=b",
-                                                    apply_type="offsite").to_row())
-        flags = {q["job_id"]: q["paced_site"] for q in queue.build(conn)}
-        assert flags == {hosted: "indeed", offsite: None}
 
 
 def test_empty_sources_is_an_error(tmp_path):
