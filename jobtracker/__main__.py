@@ -8,7 +8,8 @@
   export          Write an Excel workbook (or CSV with --csv)
   linkedin-login  Sign in once in a visible browser and save the session (optional)
   prune-jobs      Delete saved postings that the current [[discovery.searches]] wouldn't save
-  apply           Auto-apply hook (not implemented; prints what would happen)
+  apply-queue     Postings to tailor a resume and cover letter for (/tailor reads it)
+  mark            Record a posting as prepared, skipped or applied
   init-db         Create the database
 """
 from __future__ import annotations
@@ -40,18 +41,14 @@ def main(argv=None) -> int:
     q = sub.add_parser("apply-queue", help="postings you haven't applied to yet")
     q.add_argument("--limit", type=int, default=50)
     q.add_argument("--max-age-days", type=int, default=14)
-    q.add_argument("--json", action="store_true", help="print JSON (what the /apply command reads)")
+    q.add_argument("--json", action="store_true", help="print JSON (what the /tailor command reads)")
     q.add_argument("--write", action="store_true", help="also write data/apply_queue.md and .json")
     mk = sub.add_parser("mark", help="record what happened to a queued posting")
     mk.add_argument("--job-id", type=int, required=True)
-    mk.add_argument("--state", choices=["prepared", "handoff", "skipped", "applied"], required=True,
-                    help="handoff = resume tailored, you fill in the form (LinkedIn Easy Apply)")
+    mk.add_argument("--state", choices=["prepared", "skipped", "applied"], required=True,
+                    help="prepared = resume and cover letter tailored")
     mk.add_argument("--note")
-    mk.add_argument("--resume", help="path of the tailored resume used")
-    pc = sub.add_parser("pace", help="/apply asks this before each form on a board you're signed in to (Indeed)")
-    pc.add_argument("--site", choices=["indeed"], default="indeed")
-    pc.add_argument("--challenge", action="store_true", help="the site showed a human check: back off")
-    pc.add_argument("--sleep", action="store_true", help="if it says wait, sleep (up to 90 s) and ask again")
+    mk.add_argument("--resume", help="path of the tailored resume")
     pr = sub.add_parser("prune-jobs", help="delete saved postings that the current searches wouldn't save")
     pr.add_argument("--dry-run", action="store_true", help="list them without deleting")
     w = sub.add_parser("web")
@@ -61,9 +58,6 @@ def main(argv=None) -> int:
     e.add_argument("-o", "--output", default="job-tracker.xlsx")
     e.add_argument("--csv", choices=["applications", "jobs", "events"])
     sub.add_parser("linkedin-login")
-    a = sub.add_parser("apply")
-    a.add_argument("--job-id", type=int, required=True)
-    a.add_argument("--submit", action="store_true")
     sub.add_parser("init-db")
 
     args = p.parse_args(argv)
@@ -106,8 +100,6 @@ def main(argv=None) -> int:
         with db.session(cfg.database) as conn:
             queue.mark(conn, args.job_id, args.state, note=args.note, resume=args.resume)
         print(f"job {args.job_id}: {args.state}")
-    elif args.cmd == "pace":
-        _pace(cfg, args)
     elif args.cmd == "web":
         from .web.app import create_app
         create_app(cfg).run(host=args.host or cfg.web["host"], port=args.port or cfg.web["port"])
@@ -127,11 +119,6 @@ def main(argv=None) -> int:
         path = cfg.discovery.get("storage_state") or "secrets/linkedin_state.json"
         interactive_login(str(cfg.path(path)), cfg.discovery.get("browser_executable") or None)
         print('Set discovery.storage_state = "%s" in config.toml to use it.' % path)
-    elif args.cmd == "apply":
-        from .apply import apply_to_job
-        with db.session(cfg.database) as conn:
-            r = apply_to_job(conn, args.job_id, profile={}, submit=args.submit)
-        print(r)
     return 0
 
 
@@ -153,7 +140,7 @@ def _daily(cfg, *, evening: bool) -> int:
     for name, fn in steps:
         if name == "apply-queue" and not gmail_ok:
             logging.warning("apply-queue skipped: Gmail sync didn't finish, so the queue could include "
-                            "postings you've already applied to. /apply syncs Gmail itself before it starts.")
+                            "postings you've already applied to. /tailor syncs Gmail itself before it starts.")
             continue
         try:
             result = fn()
@@ -167,23 +154,6 @@ def _daily(cfg, *, evening: bool) -> int:
             logging.exception("%s failed", name)
             rc = 1
     return rc
-
-
-def _pace(cfg, args) -> None:
-    import time
-    from datetime import datetime, timezone
-
-    from .apply import pace
-
-    def ask(conn, fn):
-        return fn(conn, args.site, now=datetime.now(timezone.utc), tz=cfg.timezone)
-
-    with db.session(cfg.database) as conn:
-        verdict, secs = ask(conn, pace.challenge if args.challenge else pace.check)
-        if verdict == "wait" and args.sleep and not args.challenge:
-            time.sleep(min(secs, pace.MAX_SLEEP_SECONDS))
-            verdict, secs = ask(conn, pace.check)
-    print(f"wait {secs}" if verdict == "wait" else verdict)
 
 
 def _write_queue(cfg, items) -> dict:

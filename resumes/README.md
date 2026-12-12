@@ -1,6 +1,6 @@
 # resumes/
 
-Your resumes and the answers Claude uses when it fills in applications. Everything in
+Your resumes and the facts Claude uses when it tailors resumes and cover letters. Everything in
 this folder except this README and `profile.example.md` is git-ignored, so none of it is
 pushed to GitHub.
 
@@ -10,7 +10,7 @@ pushed to GitHub.
 | `base.pdf` | The same resume as a PDF, uploaded when a tailored PDF can't be built. |
 | `base-<version>.tex` / `.md` (+ `.pdf`) | Optional extra versions, e.g. `base-data.tex`, `base-swe.tex`. |
 | `profile.md` | Contact details, links, work authorization, graduation date, and your answers to the usual screening questions. Copy `profile.example.md` to start. |
-| `tailored/` | One tailored resume per posting, `<job id>-<company>.tex` or `.md`, plus its PDF, written by `/apply`. |
+| `tailored/` | One tailored resume per posting, `<job id>-<company>.tex` or `.md`, plus its PDF, written by `/tailor`, plus `<job id>-<company>-cover.md` (the cover letter). |
 
 ## Which format
 
@@ -37,6 +37,6 @@ changes length.
 Name each one `base-<version>`, where `<version>` is a short word for the kind of role:
 `base-data.tex`, `base-swe.tex`, `base-it.tex`. `base` is the default.
 
-- `/apply 10 data` uses `base-data` for every posting.
-- `/apply 10` lets Claude pick per posting by matching the role to the version names and
+- `/tailor 5 data` uses `base-data` for every posting.
+- `/tailor 5` lets Claude pick per posting by matching the role to the version names and
   contents, falling back to `base`. The final table says which one it used.
