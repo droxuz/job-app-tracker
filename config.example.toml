@@ -57,6 +57,9 @@ location = "Toronto, Ontario, Canada"
 country = "canada"          # which Indeed site (ca.indeed.com)
 distance_miles = 50
 fetch_description = true
+# Indeed ranks by relevance, so most of the first page is postings saved on earlier days.
+# Each search pages past those (50 at a time) until it finds new ones, up to this many rows.
+max_results_per_search = 150
 
 # Company career boards. Greenhouse, Lever and Ashby publish each company's openings as a
 # public feed; Workday career sites load theirs from a JSON endpoint on the company site.

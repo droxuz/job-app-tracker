@@ -29,7 +29,8 @@ def make_source(name: str, discovery_cfg: dict, base_path=None):
 
         js = {**JOBSPY_DEFAULTS, **discovery_cfg.get("jobspy", {})}
         return JobSpySource(name.split(":", 1)[1], country=js["country"], distance_miles=js["distance_miles"],
-                            fetch_description=js["fetch_description"])
+                            fetch_description=js["fetch_description"],
+                            max_results_per_search=js["max_results_per_search"])
     if name == "boards":
         from ..config import BOARDS_DEFAULTS
         from .boards import BoardsSource

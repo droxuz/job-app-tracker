@@ -10,7 +10,6 @@ import logging
 import math
 import re
 from datetime import date, datetime, timezone
-from itertools import islice
 from typing import Callable, Iterator
 
 from .base import JobPosting, SourceBlocked, salary_text
@@ -80,8 +79,10 @@ def _scrape_jobs(**kw):
 
 class JobSpySource:
     def __init__(self, site: str, *, country: str = "canada", distance_miles: int = 50,
-                 fetch_description: bool = True, scrape: Callable[..., object] | None = None):
+                 fetch_description: bool = True, max_results_per_search: int = 150,
+                 scrape: Callable[..., object] | None = None):
         self.site = self.name = site
+        self.max_results = max(int(max_results_per_search), 1)
         self.country = country
         self.distance = distance_miles
         self.fetch_description = fetch_description
@@ -91,22 +92,39 @@ class JobSpySource:
     def search(self, keywords: str, location: str, *, max_age_days: int = 7, limit: int = 10,
                seen: Callable[[str], bool] = lambda _id: False, experience=(), job_type=(), remote=(),
                ) -> Iterator[JobPosting]:
+        """Sites rank by relevance, so the first page is mostly postings saved on earlier days.
+        Keep paging (offset) past those until `limit` unseen ones turn up, the site runs out,
+        or max_results_per_search rows have been read."""
+        if limit <= 0:
+            return
         types = {JOB_TYPES[t] for t in job_type if t in JOB_TYPES}
-        df = self.scrape(
-            site_name=[self.site], search_term=keywords, location=location or None, distance=self.distance,
-            is_remote="2" in remote and len(remote) == 1, job_type=types.pop() if len(types) == 1 else None,
-            results_wanted=min(max(limit * 3, 10), 50), hours_old=max_age_days * 24, country_indeed=self.country,
-            description_format="markdown", fetch_description=self.fetch_description, verbose=0,
-        )
-        self.page_loads += 1
-        for site, msg in ((getattr(df, "attrs", {}) or {}).get("errors") or {}).items():
-            text = str(msg)
-            if re.search(r"\b429\b|rate.?limit|too many requests|blocked", text, re.I):
-                raise SourceBlocked(f"JobSpy {site}: {text}")
-            log.warning("JobSpy %s: %s", site, text)
-        rows = df.to_dict("records") if hasattr(df, "to_dict") else list(df)
-        postings = (to_posting(self.site, r, keywords) for r in rows)
-        yield from islice((p for p in postings if p.title and not seen(p.external_id)), max(limit, 0))
+        page = min(max(limit * 3, 10), 50)
+        offset = found = 0
+        while offset < self.max_results:
+            size = min(page, self.max_results - offset)
+            df = self.scrape(
+                site_name=[self.site], search_term=keywords, location=location or None, distance=self.distance,
+                is_remote="2" in remote and len(remote) == 1, job_type=types.pop() if len(types) == 1 else None,
+                results_wanted=size, offset=offset, hours_old=max_age_days * 24, country_indeed=self.country,
+                description_format="markdown", fetch_description=self.fetch_description, verbose=0,
+            )
+            self.page_loads += 1
+            for site, msg in ((getattr(df, "attrs", {}) or {}).get("errors") or {}).items():
+                text = str(msg)
+                if re.search(r"\b429\b|rate.?limit|too many requests|blocked", text, re.I):
+                    raise SourceBlocked(f"JobSpy {site}: {text}")
+                log.warning("JobSpy %s: %s", site, text)
+            rows = df.to_dict("records") if hasattr(df, "to_dict") else list(df)
+            for r in rows:
+                p = to_posting(self.site, r, keywords)
+                if p.title and not seen(p.external_id):
+                    yield p
+                    found += 1
+                    if found >= limit:
+                        return
+            if len(rows) < size:  # the site has nothing further
+                return
+            offset += len(rows)
 
     def close(self) -> None:
         pass
