@@ -61,9 +61,10 @@ def test_jobspy_pages_past_known_postings():
         return DF(rows[kw["offset"]:kw["offset"] + kw["results_wanted"]])
 
     src = JobSpySource("indeed", scrape=scrape)
-    jobs = list(src.search("x", "y", limit=3, seen=lambda e: int(e[3:]) < 25))
+    jobs = list(src.search("x", "y", limit=3, seen=lambda e: int(e[3:]) < 25, job_type=["I"]))
     assert [j.external_id for j in jobs] == ["in-25", "in-26", "in-27"]
     assert [c["offset"] for c in calls] == [0, 10, 20] and src.page_loads == 3
+    assert all(c["job_type"] == "internship" for c in calls)  # every page keeps the filter
 
     calls.clear()
     src = JobSpySource("indeed", max_results_per_search=30, scrape=scrape)

@@ -98,13 +98,14 @@ class JobSpySource:
         if limit <= 0:
             return
         types = {JOB_TYPES[t] for t in job_type if t in JOB_TYPES}
+        one_type = next(iter(types)) if len(types) == 1 else None
         page = min(max(limit * 3, 10), 50)
         offset = found = 0
         while offset < self.max_results:
             size = min(page, self.max_results - offset)
             df = self.scrape(
                 site_name=[self.site], search_term=keywords, location=location or None, distance=self.distance,
-                is_remote="2" in remote and len(remote) == 1, job_type=types.pop() if len(types) == 1 else None,
+                is_remote="2" in remote and len(remote) == 1, job_type=one_type,
                 results_wanted=size, offset=offset, hours_old=max_age_days * 24, country_indeed=self.country,
                 description_format="markdown", fetch_description=self.fetch_description, verbose=0,
             )
