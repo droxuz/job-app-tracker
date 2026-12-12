@@ -4,7 +4,7 @@ Two ways in:
   * `sync_gmail(cfg)` talks to the Gmail API directly (read-only scope) using an
     OAuth client you create once in Google Cloud. Good for a daily cron job.
   * `import_messages(conn, messages)` takes already-fetched messages as dicts
-    ({id, from, subject, date, body}). `python -m jobtracker import-emails file.json`
+    ({id, thread_id, from, subject, date, body}; thread_id is optional). `python -m jobtracker import-emails file.json`
     uses it, so emails pulled some other way (e.g. by Claude's Gmail connector)
     land in the same pipeline.
 """
@@ -14,6 +14,7 @@ import base64
 import html
 import logging
 import re
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -66,12 +67,20 @@ def import_messages(conn, messages: list[dict]) -> dict:
         if "<" in body and "</" in body:
             body = html_to_text(body)
         c = classify(m.get("subject", ""), body, m.get("from", ""))
-        if not c or not c.company:
+        # Replies in one Gmail thread are one application, whatever company or role a reply names,
+        # so a reply that names no company at all still counts. An email that names only a role
+        # (Indeed's confirmations) goes to the one open application with that role, if there is one.
+        in_thread = None
+        if c:
+            in_thread = db.application_in_thread(conn, m.get("thread_id"))
+            if not in_thread and not c.company:
+                in_thread = db.application_by_title(conn, c.title)
+        if not c or not (in_thread or c.company):
             stats["skipped"] += 1
             _mark(conn, mid, "skipped")
             continue
         when = to_iso(m.get("date"))
-        app = db.find_application(conn, c.company, c.title)
+        app = in_thread or db.find_application(conn, c.company, c.title)
         if app is None:
             app_id = db.create_application(
                 conn, company=db.canonical_company(conn, c.company), title=c.title, status="saved", origin="gmail", when=when,
@@ -85,10 +94,10 @@ def import_messages(conn, messages: list[dict]) -> dict:
                 conn.execute("UPDATE applications SET title=? WHERE id=?", (c.title, app_id))
         if db.record_status(conn, app_id, c.status, source="gmail", occurred_at=when, email_id=mid,
                             email_subject=m.get("subject"), email_from=m.get("from"),
-                            snippet=(m.get("snippet") or body)[:300]):
+                            snippet=(m.get("snippet") or body)[:300], thread_id=m.get("thread_id")):
             stats["updated"] += 1
         _mark(conn, mid, c.status)
-        log.info("%-10s %-28s %s", c.status, c.company[:28], (m.get("subject") or "")[:70])
+        log.info("%-10s %-28s %s", c.status, (c.company or in_thread["company"])[:28], (m.get("subject") or "")[:70])
     conn.commit()
     return stats
 
@@ -120,9 +129,21 @@ def _service(cfg):
     if token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
     if not creds or not creds.valid:
+        refreshed = False
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
+            from google.auth.exceptions import RefreshError
+
+            try:
+                creds.refresh(Request())
+                refreshed = True
+            except RefreshError as e:
+                # Google ends the sign-in after 7 days while the OAuth app is in Testing, or when
+                # access is revoked. Sign in again in a browser; a scheduled run can't, so say how.
+                if not sys.stdin.isatty():
+                    raise SystemExit(f"Gmail sign-in has expired or was revoked ({e.args[0]}). Run "
+                                     "`python -m jobtracker gmail-sync` in a terminal to sign in again.") from e
+                log.warning("Gmail sign-in has expired or was revoked; opening the browser to sign in again.")
+        if not refreshed:
             if not cred_path.exists():
                 raise SystemExit(
                     f"Gmail OAuth client not found at {cred_path}. See README > Gmail setup.")

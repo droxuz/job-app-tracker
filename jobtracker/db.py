@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS status_events (
     email_id       TEXT UNIQUE,                  -- Gmail message id, dedupes re-syncs
     email_subject  TEXT,
     email_from     TEXT,
-    snippet        TEXT
+    snippet        TEXT,
+    thread_id      TEXT                          -- Gmail thread id: replies belong to the same application
 );
 
 CREATE TABLE IF NOT EXISTS scrape_runs (
@@ -147,6 +148,7 @@ _ADDED_COLUMNS = {
              # apply flow: NULL (in the queue) | prepared | handoff | skipped | applied
              "apply_state TEXT", "apply_note TEXT", "resume_path TEXT", "apply_updated_at TEXT"],
     "scrape_runs": ["page_loads INTEGER DEFAULT 0"],
+    "status_events": ["thread_id TEXT"],
 }
 
 
@@ -328,6 +330,30 @@ def find_application(conn: sqlite3.Connection, company: str, title: str | None =
     return max(pool, key=lambda r: r["last_update_at"] or "")
 
 
+def application_by_title(conn: sqlite3.Connection, title: str | None):
+    """The one open application with this role, for an email that names a role but no company
+    ("Indeed Application: Software Engineer co-op"). None when no application or several match."""
+    if not title:
+        return None
+    rows = [r for r in conn.execute("SELECT * FROM applications")
+            if STATUS_RANK.get(r["status"], 0) < 4 and titles_match(title, r["title"])]
+    return rows[0] if len(rows) == 1 else None
+
+
+def application_in_thread(conn: sqlite3.Connection, thread_id: str | None):
+    """The application an earlier email in this Gmail thread was filed under, if any.
+
+    Replies in one thread are the same application, even when a later email names the
+    company or the role differently ("Mackenzie Investments" in the confirmation, the
+    parent company in the recruiter's reply).
+    """
+    if not thread_id:
+        return None
+    return conn.execute(
+        "SELECT a.* FROM applications a JOIN status_events e ON e.application_id = a.id "
+        "WHERE e.thread_id = ? ORDER BY e.occurred_at DESC LIMIT 1", (thread_id,)).fetchone()
+
+
 def _company_match(a: str, b: str) -> bool:
     if not a or not b:
         return False
@@ -352,7 +378,8 @@ def create_application(conn, *, company, title=None, location=None, url=None, st
 
 
 def record_status(conn, application_id: int, status: str, *, source: str, occurred_at: str | None = None,
-                  email_id=None, email_subject=None, email_from=None, snippet=None, force=False) -> bool:
+                  email_id=None, email_subject=None, email_from=None, snippet=None, thread_id=None,
+                  force=False) -> bool:
     """Log a status event and advance the application if it's a forward move (or forced).
 
     Returns True if a new event was recorded. Re-syncing the same Gmail message is a no-op.
@@ -363,9 +390,9 @@ def record_status(conn, application_id: int, status: str, *, source: str, occurr
     if email_id and conn.execute("SELECT 1 FROM status_events WHERE email_id=?", (email_id,)).fetchone():
         return False
     conn.execute(
-        "INSERT INTO status_events (application_id, status, occurred_at, source, email_id, email_subject, email_from, snippet) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        (application_id, status, occurred_at, source, email_id, email_subject, email_from, snippet),
+        "INSERT INTO status_events (application_id, status, occurred_at, source, email_id, email_subject, email_from, "
+        "snippet, thread_id) VALUES (?,?,?,?,?,?,?,?,?)",
+        (application_id, status, occurred_at, source, email_id, email_subject, email_from, snippet, thread_id),
     )
     app = conn.execute("SELECT status, applied_at, last_update_at FROM applications WHERE id=?", (application_id,)).fetchone()
     cur_rank = STATUS_RANK.get(app["status"], 0)

@@ -98,4 +98,71 @@ def test_process_description_is_not_an_interview():
 def test_title_drops_status_phrase_from_subject():
     c = classify("Your application for Software Engineer co-op is on its way",
                  "Thank you for applying to the Software Engineer co-op.", "generac@myworkday.com")
-    assert c.title == "Software Engineer co-op"
+    assert (c.company, c.title) == ("Generac", "Software Engineer co-op")
+
+
+MACKENZIE = '"Mackenzie Investments @ icims" <mackenzieinvestments+autoreply@talent.icims.com>'
+
+# The company comes from whichever sources agree: display name, tenant, domain, subject, body.
+STRUCTURE = [
+    # iCIMS puts the location where the company goes; the display name, tenant and body agree on the employer.
+    ("Thank you for applying at CA-ON-Greater Toronto Area",
+     "Dear Andrew, Thank you very much for your recent application to the Summer Intern 2027 - Data "
+     "Engineering position at Mackenzie Investments. Your resume will be reviewed.",
+     MACKENZIE, "Mackenzie Investments", "Summer Intern 2027 - Data Engineering"),
+    ("You've started your job application!",
+     "Dear Andrew, Thanks for starting your application for job: Summer Intern 2027 - Data Engineering",
+     MACKENZIE, "Mackenzie Investments", "Summer Intern 2027 - Data Engineering"),
+    # A Workday tenant: the vendor's display name and domain lose to the tenant and the body.
+    ("We received your application", "Thank you for applying to the Data Analyst Intern role at Sun Life.",
+     '"Workday Notifications" <sunlife@myworkday.com>', "Sun Life", "Data Analyst Intern"),
+    # A company's own mailbox and nothing in the text: the domain is all there is.
+    ("Thank you for your application", "We have received your application for the Summer Analyst position.",
+     "careers@rbc.com", "RBC", "Summer Analyst"),
+    # Free mail never names the employer, and neither does a recruiter's own name.
+    ("Interview for Data Analyst", "I'd like to invite you to an interview for the Data Analyst role at "
+     "Wealthsimple. Please share your availability.", "Jane Doe <jane.doe@gmail.com>", "Wealthsimple", "Data Analyst"),
+    ("Interview for Data Analyst", "I'd like to invite you to an interview for the Data Analyst role at RBC. "
+     "Please share your availability.", "Jane Doe <jane.doe@rbc.com>", "RBC", "Data Analyst"),
+    # A location is never the company.
+    ("Thank you for applying at Toronto, ON", "We received your application for the Developer position.",
+     "Acme Careers <jobs@acme.com>", "Acme", "Developer"),
+    ("Thank you for applying at Remote", "We received your application for the Developer position.",
+     "Acme Careers <jobs@acme.com>", "Acme", "Developer"),
+    # The vendor's own mailbox names no employer.
+    ("Thank you for your application", "We have received your application for the Business Analyst Co-op position.",
+     "Workday <workday@myworkday.com>", None, "Business Analyst Co-op"),
+]
+
+
+@pytest.mark.parametrize("subject,body,sender,company,title", STRUCTURE)
+def test_company_and_title_from_structure(subject, body, sender, company, title):
+    c = classify(subject, body, sender)
+    assert (c.company, c.title) == (company, title)
+
+
+def test_hyphenated_tenant_and_our_company():
+    c = classify("Thank you for applying", "Dear Andrew, Thank you for your interest in the IT Coop-Student position "
+                 "with our Atlantic Packaging Products Ltd. Your application has been received.",
+                 "Atlantic-Packaging-Products-Ltd@atlantic.ca")
+    assert c.company == "Atlantic Packaging Products Ltd" and c.title == "IT Coop-Student"
+
+
+def test_real_mail_formatting():
+    # Generac's real body is hard-wrapped mid-sentence; the "If" must still hedge the interview.
+    generac = ("Hello Andrew ,\nThank you for applying to the Software Engineer co-op and for your interest in "
+               "Generac. \n We\u2019re excited to get to know you.\nOur Talent Acquisition Team reviews all "
+               "applications and considers each candidate \n carefully. If we think you might be a good fit for the "
+               "position, we\u2019ll contact you \n for additional information or to set up an interview.")
+    c = classify("Your application for Software Engineer co-op is on its way", generac, "generac@myworkday.com")
+    assert (c.status, c.company, c.title) == ("applied", "Generac", "Software Engineer co-op")
+    # Mackenzie (iCIMS) uses non-breaking spaces and CRLF line ends.
+    sender = '"Mackenzie Investments @ icims" <mackenzieinvestments+autoreply@talent.icims.com>'
+    started = ("Dear Andrew,\r\n\r\n Thanks for starting your application for job:\xa0Summer Intern 2027 - Data "
+               "Engineering\xa0\r\n\r\n If you lose track of the job application process please follow this link")
+    applied = ("Dear Andrew, \r\n\r\nThank you very much for your recent application to the\xa0Summer Intern 2027 - "
+               "Data Engineering position at Mackenzie Investments. Your resume will be reviewed.")
+    for subject, body in (("You've started your job application!", started),
+                          ("Thank you for applying at CA-ON-Greater Toronto Area", applied)):
+        c = classify(subject, body, sender)
+        assert (c.company, c.title) == ("Mackenzie Investments", "Summer Intern 2027 - Data Engineering")

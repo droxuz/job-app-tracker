@@ -143,3 +143,55 @@ def test_bad_lookback_rejected(tmp_path):
     p.write_text('[gmail]\nincremental_lookback = "2 days"\n')
     with pytest.raises(ValueError, match="2 days"):
         load(p)
+
+
+def test_replies_in_a_thread_share_one_application(tmp_path):
+    confirmation = {
+        "id": "a", "thread_id": "t1", "date": "2026-11-01T12:00:00Z",
+        "from": '"Mackenzie Investments @ icims" <mackenzieinvestments+autoreply@talent.icims.com>',
+        "subject": "Thank you for applying at CA-ON-Greater Toronto Area",
+        "body": "Thank you very much for your recent application to the Summer Intern 2027 - Data Engineering "
+                "position at Mackenzie Investments.",
+    }
+    reply = {
+        "id": "b", "thread_id": "t1", "date": "2026-11-08T12:00:00Z",
+        "from": "Jane Doe <jane.doe@igmfinancial.com>", "subject": "Re: Thank you for applying",
+        "body": "Hi Andrew, we'd like to invite you to an interview for the Data Engineering Intern role at "
+                "IGM Financial. Please share your availability.",
+    }
+    # On its own the reply names another company and role, so it would start a new application.
+    assert sync.classify(reply["subject"], reply["body"], reply["from"]).company == "IGM Financial"
+    with db.session(tmp_path / "t.db") as conn:
+        stats = sync.import_messages(conn, [reply, confirmation])
+        rows = [tuple(r) for r in conn.execute("SELECT company, title, status FROM applications")]
+    assert stats["created"] == 1 and stats["matched"] == 1
+    assert rows == [("Mackenzie Investments", "Summer Intern 2027 - Data Engineering", "interview")]
+
+
+def test_old_database_gets_thread_column(tmp_path):
+    import sqlite3
+
+    old = sqlite3.connect(tmp_path / "old.db")
+    old.execute("CREATE TABLE status_events (id INTEGER PRIMARY KEY, application_id INTEGER NOT NULL, "
+                "status TEXT NOT NULL, occurred_at TEXT NOT NULL, source TEXT NOT NULL, email_id TEXT UNIQUE)")
+    old.close()
+    with db.session(tmp_path / "old.db") as conn:
+        assert "thread_id" in {r[1] for r in conn.execute("PRAGMA table_info(status_events)")}
+
+
+def test_role_only_email_joins_the_one_application_with_that_role(tmp_path):
+    generac = {"id": "g", "thread_id": "tg", "date": "2026-12-10T03:01:37Z", "from": "generac@myworkday.com",
+               "subject": "Your application for Software Engineer co-op is on its way",
+               "body": "Thank you for applying to the Software Engineer co-op and for your interest in Generac."}
+    indeed = {"id": "i", "thread_id": "ti", "date": "2026-12-10T03:05:00Z", "from": "Indeed Apply <indeedapply@indeed.com>",
+              "subject": "Indeed Application: Software Engineer co-op",
+              "body": "Your application has been submitted. Good luck! If you notice an error, please Contact Indeed."}
+    unknown = dict(indeed, id="u", thread_id="tu", subject="Indeed Application: Backend Developer")
+    c = sync.classify(indeed["subject"], indeed["body"], indeed["from"])
+    assert c.company is None and c.title == "Software Engineer co-op"  # the job board isn't the employer
+    with db.session(tmp_path / "t.db") as conn:
+        stats = sync.import_messages(conn, [generac, indeed, unknown])
+        rows = [tuple(r) for r in conn.execute("SELECT company, title FROM applications")]
+        events = conn.execute("SELECT count(*) FROM status_events").fetchone()[0]
+    assert rows == [("Generac", "Software Engineer co-op")] and events == 2
+    assert stats["skipped"] == 1  # no application has the Backend Developer role, so nothing to join
