@@ -1,11 +1,4 @@
-"""Auto-apply hook (not implemented yet).
-
-The plan: an Applier takes a job row and your profile, fills the application,
-and returns an ApplyResult. `python -m jobtracker apply --job-id N --dry-run`
-already wires the plumbing: it picks the applier for the job's source, calls it,
-and on success records an 'applied' status event with source='auto-apply'.
-Nothing is ever submitted unless an Applier is registered AND --submit is passed.
-"""
+"""Auto-apply hook (not implemented yet): nothing is submitted unless an Applier is registered AND --submit is passed."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

@@ -78,6 +78,7 @@ How statuses move:
 * `saved → applied → assessment → interview → offer / rejected / withdrawn / ghosted`
 * An email only moves an application **forward**. If a late "thanks for applying" arrives after an interview invite, it won't set the status back to applied. Edits you make in the web app always win.
 * Emails are matched to applications by company and role. One company can have several applications (for example Sun Life API Developer and Sun Life DevOps), and each one is tracked separately.
+* Which emails get read doesn't depend on who sent them: the Gmail search (`GMAIL_QUERY` in `jobtracker/config.py`) matches on what an email says ("thank you for your application", "interview", "your candidacy" ...), so an employer mailing from its own domain, like `noreply@deloitte.ca`, is read like Workday or Greenhouse mail. LinkedIn and Indeed job alerts are left out of the search. After upgrading from the old sender-list search, run `python -m jobtracker gmail-sync --full` once to pick up older mail it missed.
 * The rules live in `jobtracker/gmail/classify.py` as plain regexes, tuned on real Workday, iCIMS, Greenhouse, Ashby, Dayforce, SuccessFactors, Oracle, ADP and Indeed mail. LinkedIn "jobs picked for you" and "X is hiring" alerts are ignored. If an email gets classified wrong, add it to `tests/test_classify.py` and adjust the rule.
 
 You can also feed emails from another source with `python -m jobtracker import-emails messages.json`, where the file holds a list of `{id, from, subject, date, body}`.

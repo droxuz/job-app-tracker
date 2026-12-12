@@ -1,12 +1,8 @@
 """Read application emails from Gmail and update application statuses.
 
-Two ways in:
-  * `sync_gmail(cfg)` talks to the Gmail API directly (read-only scope) using an
-    OAuth client you create once in Google Cloud. Good for a daily cron job.
-  * `import_messages(conn, messages)` takes already-fetched messages as dicts
-    ({id, thread_id, from, subject, date, body}; thread_id is optional). `python -m jobtracker import-emails file.json`
-    uses it, so emails pulled some other way (e.g. by Claude's Gmail connector)
-    land in the same pipeline.
+`sync_gmail(cfg)` uses the Gmail API (read-only); `import_messages(conn, messages)` takes
+already-fetched {id, thread_id, from, subject, date, body} dicts (thread_id optional), e.g. from
+`import-emails file.json`.
 """
 from __future__ import annotations
 
@@ -25,13 +21,22 @@ from .classify import classify
 
 log = logging.getLogger(__name__)
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+_COOLDOWNS = (60, 120, 180, 240, 300)
+
+
+def _empty_stats() -> dict:
+    return {"messages": 0, "matched": 0, "created": 0, "updated": 0, "skipped": 0, "duplicates": 0}
+
+
+def _utc_iso(d: datetime) -> str:
+    return d.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
 
 def to_iso(date_value) -> str:
     if date_value is None or date_value == "":
         return db.utcnow()
     if isinstance(date_value, (int, float)):  # Gmail internalDate, ms
-        return datetime.fromtimestamp(date_value / 1000, timezone.utc).replace(microsecond=0).isoformat()
+        return _utc_iso(datetime.fromtimestamp(date_value / 1000, timezone.utc))
     s = str(date_value)
     if s.isdigit():
         return to_iso(int(s))
@@ -39,9 +44,7 @@ def to_iso(date_value) -> str:
         d = datetime.fromisoformat(s.replace("Z", "+00:00"))
     except ValueError:
         d = parsedate_to_datetime(s)
-    if d.tzinfo is None:
-        d = d.replace(tzinfo=timezone.utc)
-    return d.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+    return _utc_iso(d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d)
 
 
 def html_to_text(s: str) -> str:
@@ -55,9 +58,8 @@ def html_to_text(s: str) -> str:
 
 def import_messages(conn, messages: list[dict]) -> dict:
     """Classify each message and update/create applications. Idempotent per message id."""
-    stats = {"messages": 0, "matched": 0, "created": 0, "updated": 0, "skipped": 0, "duplicates": 0}
-    # Oldest first so statuses progress in the order they happened.
-    for m in sorted(messages, key=lambda m: to_iso(m.get("date"))):
+    stats = _empty_stats()
+    for m in sorted(messages, key=lambda m: to_iso(m.get("date"))):  # oldest first: statuses progress in order
         stats["messages"] += 1
         mid = m.get("id")
         if mid and already_processed(conn, mid):
@@ -82,10 +84,8 @@ def import_messages(conn, messages: list[dict]) -> dict:
         when = to_iso(m.get("date"))
         app = in_thread or db.find_application(conn, c.company, c.title)
         if app is None:
-            app_id = db.create_application(
-                conn, company=db.canonical_company(conn, c.company), title=c.title, status="saved", origin="gmail", when=when,
-                notes="Created from Gmail",
-            )
+            app_id = db.create_application(conn, company=db.canonical_company(conn, c.company), title=c.title,
+                                           status="saved", origin="gmail", when=when, notes="Created from Gmail")
             stats["created"] += 1
         else:
             app_id = app["id"]
@@ -103,10 +103,8 @@ def import_messages(conn, messages: list[dict]) -> dict:
 
 
 def already_processed(conn, email_id: str) -> bool:
-    return bool(
-        conn.execute("SELECT 1 FROM processed_emails WHERE email_id=?", (email_id,)).fetchone()
-        or conn.execute("SELECT 1 FROM status_events WHERE email_id=?", (email_id,)).fetchone()
-    )
+    return any(conn.execute(f"SELECT 1 FROM {table} WHERE email_id=?", (email_id,)).fetchone()
+               for table in ("processed_emails", "status_events"))
 
 
 def _mark(conn, email_id: str | None, outcome: str) -> None:
@@ -114,8 +112,6 @@ def _mark(conn, email_id: str | None, outcome: str) -> None:
         conn.execute("INSERT OR REPLACE INTO processed_emails (email_id, processed_at, outcome) VALUES (?,?,?)",
                      (email_id, db.utcnow(), outcome))
 
-
-# ---------------- Gmail API ----------------
 
 def _service(cfg):
     from google.auth.transport.requests import Request
@@ -125,9 +121,7 @@ def _service(cfg):
 
     token_path = cfg.path(cfg.gmail["token_file"])
     cred_path = cfg.path(cfg.gmail["credentials_file"])
-    creds = None
-    if token_path.exists():
-        creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
+    creds = Credentials.from_authorized_user_file(str(token_path), SCOPES) if token_path.exists() else None
     if not creds or not creds.valid:
         refreshed = False
         if creds and creds.expired and creds.refresh_token:
@@ -145,10 +139,8 @@ def _service(cfg):
                 log.warning("Gmail sign-in has expired or was revoked; opening the browser to sign in again.")
         if not refreshed:
             if not cred_path.exists():
-                raise SystemExit(
-                    f"Gmail OAuth client not found at {cred_path}. See README > Gmail setup.")
-            flow = InstalledAppFlow.from_client_secrets_file(str(cred_path), SCOPES)
-            creds = flow.run_local_server(port=0)
+                raise SystemExit(f"Gmail OAuth client not found at {cred_path}. See README > Gmail setup.")
+            creds = InstalledAppFlow.from_client_secrets_file(str(cred_path), SCOPES).run_local_server(port=0)
         token_path.parent.mkdir(parents=True, exist_ok=True)
         token_path.write_text(creds.to_json())
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
@@ -168,13 +160,11 @@ def _body_from_payload(payload: dict) -> str:
             plain.append(_decode(data))
         elif data and mt == "text/html":
             htm.append(_decode(data))
-        for c in p.get("parts", []) or []:
+        for c in p.get("parts") or []:
             walk(c)
 
     walk(payload)
-    if plain:
-        return "\n".join(plain)
-    return html_to_text("\n".join(htm))
+    return "\n".join(plain) if plain else html_to_text("\n".join(htm))
 
 
 class QuotaExhausted(RuntimeError):
@@ -182,11 +172,7 @@ class QuotaExhausted(RuntimeError):
 
 
 class _Pacer:
-    """Spaces API calls out so a sync stays under Gmail's per-user, per-minute quota.
-
-    Each time Gmail still says "rate limit exceeded", the pace is halved for the rest
-    of the run, so the sync settles at whatever rate this Google Cloud project allows.
-    """
+    """Spaces API calls to stay under Gmail's per-minute quota; slow_down() halves the pace for the rest of the run."""
 
     def __init__(self, per_second: float):
         self.per_second = per_second
@@ -211,14 +197,9 @@ def _is_rate_limit(e) -> bool:
     return e.resp.status in (403, 429) and b"ateLimitExceeded" in (e.content or b"")
 
 
-def _execute(request, pacer: _Pacer, retries: int, cooldowns: tuple[float, ...] = (60, 120, 180, 240, 300)):
-    """Run a Gmail request.
-
-    The client library first retries 429 / 403 rateLimitExceeded / 5xx with short
-    exponential backoff (num_retries). If Gmail still refuses, the per-minute quota is
-    used up: halve the pace, wait `cooldowns` seconds (by default 1, 2, 3, 4, then 5
-    minutes), and try again. After that, raise QuotaExhausted so the caller can stop cleanly.
-    """
+def _execute(request, pacer: _Pacer, retries: int, cooldowns: tuple[float, ...] = _COOLDOWNS):
+    """Run a Gmail request; once the client's own retries fail on rate limits, slow down and wait
+    each of `cooldowns` seconds before retrying, then raise QuotaExhausted."""
     from googleapiclient.errors import HttpError
 
     for wait_s in (*cooldowns, None):
@@ -237,7 +218,7 @@ def _execute(request, pacer: _Pacer, retries: int, cooldowns: tuple[float, ...] 
 
 
 def list_message_ids(service, query: str, max_messages: int, pacer: _Pacer, retries: int,
-                     cooldowns: tuple[float, ...] = (60, 120, 180, 240, 300)) -> list[str]:
+                     cooldowns: tuple[float, ...] = _COOLDOWNS) -> list[str]:
     """Message ids matching the query, newest first (listing is cheap; full fetches are not)."""
     ids, token = [], None
     while len(ids) < max_messages:
@@ -251,7 +232,7 @@ def list_message_ids(service, query: str, max_messages: int, pacer: _Pacer, retr
 
 
 def fetch_message(service, msg_id: str, pacer: _Pacer, retries: int,
-                  cooldowns: tuple[float, ...] = (60, 120, 180, 240, 300)) -> dict:
+                  cooldowns: tuple[float, ...] = _COOLDOWNS) -> dict:
     msg = _execute(service.users().messages().get(userId="me", id=msg_id, format="full"), pacer, retries, cooldowns)
     headers = {h["name"].lower(): h["value"] for h in msg["payload"].get("headers", [])}
     return {
@@ -266,13 +247,8 @@ def fetch_message(service, msg_id: str, pacer: _Pacer, retries: int,
 
 
 def search_window(gmail_cfg: dict, last_sync: str | None, full: bool = False) -> str:
-    """The date part of the Gmail query.
-
-    First sync (or --full): the last `initial_lookback` (180 days by default).
-    After that: everything since the last finished sync, minus `incremental_lookback`
-    (2 days by default) of overlap. Daily runs read about 3 days of mail, and if the
-    computer was off for a week the next run still covers the whole gap.
-    """
+    """The date part of the Gmail query: `initial_lookback` on a first or full sync, otherwise
+    everything since the last finished sync minus `incremental_lookback` of overlap."""
     if full or not last_sync:
         return f"newer_than:{lookback_days(gmail_cfg['initial_lookback'])}d"
     since = datetime.fromisoformat(last_sync) - timedelta(days=lookback_days(gmail_cfg["incremental_lookback"]))
@@ -280,18 +256,14 @@ def search_window(gmail_cfg: dict, last_sync: str | None, full: bool = False) ->
 
 
 def sync_gmail(cfg, *, full: bool = False, batch_size: int = 25) -> dict:
-    """Fetch new application emails and apply them.
+    """Fetch new application emails and apply them, committing every `batch_size` messages.
 
-    Already-processed messages are never fetched again, and results are committed every
-    `batch_size` messages, so if a run stops (quota, network, Ctrl+C) the next run picks
-    up where it left off. The "last sync" marker only moves once a run finishes, so an
-    interrupted first run keeps using the long initial lookback.
-    """
+    An interrupted run resumes where it stopped; the "last sync" marker only moves when a run finishes."""
     g = cfg.gmail
     pacer = _Pacer(float(g["requests_per_second"]))
     retries = int(g["max_retries"])
     cooldowns = tuple(float(m) * 60 for m in g["cooldown_minutes"])
-    totals = {"messages": 0, "matched": 0, "created": 0, "updated": 0, "skipped": 0, "duplicates": 0}
+    totals = _empty_stats()
     with db.session(cfg.database) as conn:
         query = f"({g['query']}) {search_window(g, db.get_state(conn, 'gmail_last_sync'), full)}"
         service = _service(cfg)
@@ -311,8 +283,7 @@ def sync_gmail(cfg, *, full: bool = False, batch_size: int = 25) -> dict:
                 try:
                     for i in new_ids[start:start + batch_size]:
                         batch.append(fetch_message(service, i, pacer, retries, cooldowns))
-                finally:
-                    # Save whatever was fetched, even if the quota ran out mid-batch.
+                finally:  # save whatever was fetched, even if the quota ran out mid-batch
                     for k, v in import_messages(conn, batch).items():
                         totals[k] += v
                     conn.commit()

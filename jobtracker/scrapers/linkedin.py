@@ -1,28 +1,9 @@
 """LinkedIn job search via Playwright.
 
-Heads-up: LinkedIn's User Agreement prohibits automated scraping and LinkedIn
-actively blocks bots. This module is deliberately low-volume (a handful of pages
-a day, randomised delays, one browser, no proxies or fingerprint tricks) and it
-stops as soon as it sees a login wall or captcha instead of trying to get around
-it. Use at your own risk; if you sign in with storage_state, the risk is to your
-own LinkedIn account.
-
-Staying unblocked (signed out, an IP-level rate limit is the realistic risk):
-  * every page load goes through LinkedInSource._goto: a random wait, a daily
-    page budget (discovery.max_page_loads_per_day) and a block check;
-  * a sign-in page (which LinkedIn shows guests at random) is retried after
-    signin_retry_minutes (1, 2, 3, 4, 5 by default), each retry counting against the
-    page budget; if it is still there after the last wait, it counts as a block;
-  * HTTP 429/999, a security check or a captcha raises SourceBlocked, and discovery
-    then leaves LinkedIn alone for cooldown_hours, doubling on repeat blocks up to a day;
-  * jobs already in the database are skipped before their page is opened.
-
-Flow:
-  1. Open the public search page with f_TPR=r{seconds} (posted within N days),
-     sorted by most recent.
-  2. Read the result cards (title, company, location, posted date, job id).
-  3. For each new card, open the job page and read employment type, seniority,
-     description and "Meet the hiring team" when LinkedIn shows it.
+LinkedIn's User Agreement prohibits scraping and it blocks bots, so this stays low-volume
+(a page budget, random delays, one browser, no proxies) and stops at the first login wall,
+captcha or HTTP 429/999 instead of getting around it. A guest sign-in page is retried after
+signin_retry_minutes before counting as a block. Known jobs are skipped before their page opens.
 """
 from __future__ import annotations
 
@@ -30,6 +11,7 @@ import logging
 import random
 import re
 import time
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterator
 from urllib.parse import urlencode
@@ -41,9 +23,8 @@ log = logging.getLogger(__name__)
 SEARCH_URL = "https://www.linkedin.com/jobs/search/"
 VIEW_URL = "https://www.linkedin.com/jobs/view/{id}/"
 
-# JS run inside the page. Kept as plain DOM code so the same extractor works on
-# saved HTML fixtures in tests. Several selectors per field because the guest
-# and signed-in layouts differ and LinkedIn renames classes from time to time.
+# Plain DOM code so it also runs on saved HTML fixtures; several selectors per field
+# because the guest and signed-in layouts differ and LinkedIn renames classes.
 EXTRACT_CARDS_JS = r"""
 () => {
   const txt = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
@@ -129,53 +110,37 @@ EXTRACT_DETAIL_JS = r"""
 """
 
 
+_UNIT_MINUTES = {"minute": 1, "min": 1, "hour": 60, "hr": 60, "day": 1440, "week": 10080,
+                 "month": 30 * 1440, "year": 365 * 1440}
+
+
 def relative_to_datetime(text: str | None, now: datetime | None = None) -> datetime | None:
     """'3 days ago', '1 week ago', '5 hours ago', 'Reposted 2 weeks ago' -> datetime (UTC)."""
     if not text:
         return None
     now = now or datetime.now(timezone.utc)
     m = re.search(r"(\d+)\s*(minute|min|hour|hr|day|week|month|year)s?\b", text, re.I)
-    if not m:
-        if re.search(r"just now|today|moments? ago", text, re.I):
-            return now
-        return None
-    n, unit = int(m.group(1)), m.group(2).lower()
-    delta = {
-        "minute": timedelta(minutes=n), "min": timedelta(minutes=n),
-        "hour": timedelta(hours=n), "hr": timedelta(hours=n),
-        "day": timedelta(days=n), "week": timedelta(weeks=n),
-        "month": timedelta(days=30 * n), "year": timedelta(days=365 * n),
-    }[unit]
-    return now - delta
+    if m:
+        return now - timedelta(minutes=int(m.group(1)) * _UNIT_MINUTES[m.group(2).lower()])
+    return now if re.search(r"just now|today|moments? ago", text, re.I) else None
 
 
 def parse_posted(card_datetime: str | None, text: str | None, now: datetime | None = None) -> datetime | None:
-    # The card's <time datetime> is a date only. For recent posts the text
-    # ("10 minutes ago", "5 hours ago") is more precise, so use it then.
+    # The card's <time datetime> is a date only, so for recent posts the relative text is more precise.
     if text and re.search(r"\d+\s*(minute|min|hour|hr)s?\b|just now|moments? ago", text, re.I):
         return relative_to_datetime(text, now)
     if card_datetime:
-        try:
+        with suppress(ValueError):
             d = datetime.fromisoformat(card_datetime)
             return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-        except ValueError:
-            pass
     return relative_to_datetime(text, now)
 
 
 def build_search_url(keywords: str, location: str, max_age_days: int, *, experience=(), job_type=(), remote=()) -> str:
-    params = {
-        "keywords": keywords,
-        "location": location,
-        "f_TPR": f"r{int(max_age_days) * 86400}",
-        "sortBy": "DD",
-    }
-    if experience:
-        params["f_E"] = ",".join(experience)
-    if job_type:
-        params["f_JT"] = ",".join(job_type)
-    if remote:
-        params["f_WT"] = ",".join(remote)
+    params = {"keywords": keywords, "location": location, "f_TPR": f"r{int(max_age_days) * 86400}", "sortBy": "DD"}
+    for key, values in (("f_E", experience), ("f_JT", job_type), ("f_WT", remote)):
+        if values:
+            params[key] = ",".join(values)
     return SEARCH_URL + "?" + urlencode(params)
 
 
@@ -205,19 +170,20 @@ def find_salary(salary_block: str | None, description: str | None) -> str | None
     return None
 
 
+_HEAD_WORKPLACE = (("Remote", r"\bremote\b"), ("Hybrid", r"\bhybrid\b"), ("On-site", r"\bon-?site\b"))
+_DESC_WORKPLACE = (
+    ("Hybrid", r"\bhybrid\b"),
+    ("Remote", r"\b(fully remote|100% remote|remote[- ]first|remote (?:role|position|opportunity)|work from home)\b"),
+    ("On-site", r"\b(on-?site|in[- ]office)\b"),
+)
+
+
 def guess_workplace(location: str | None, title: str | None, description: str | None) -> str | None:
-    """Best guess at Remote / Hybrid / On-site. LinkedIn only shows this to signed-in users, so read the text."""
-    head = f"{location or ''} {title or ''}"
-    for label, pat in (("Remote", r"\bremote\b"), ("Hybrid", r"\bhybrid\b"), ("On-site", r"\bon-?site\b")):
-        if re.search(pat, head, re.I):
-            return label
-    text = description or ""
-    if re.search(r"\bhybrid\b", text, re.I):
-        return "Hybrid"
-    if re.search(r"\b(fully remote|100% remote|remote[- ]first|remote (?:role|position|opportunity)|work from home)\b", text, re.I):
-        return "Remote"
-    if re.search(r"\b(on-?site|in[- ]office)\b", text, re.I):
-        return "On-site"
+    """Best guess at Remote / Hybrid / On-site; LinkedIn only shows it to signed-in users."""
+    for text, rules in ((f"{location or ''} {title or ''}", _HEAD_WORKPLACE), (description or "", _DESC_WORKPLACE)):
+        for label, pat in rules:
+            if re.search(pat, text, re.I):
+                return label
     return None
 
 
@@ -227,9 +193,16 @@ def _check_blocked(page, response=None) -> None:
         raise SourceBlocked(f"LinkedIn redirected to a security check ({url}). Stopping.")
     if any(s in url for s in ("/authwall", "/uas/login", "/login", "/signup")):
         raise SignInWall(f"LinkedIn showed a sign-in page instead of results ({url}).")
-    # 429 is a rate limit; 999 is LinkedIn's own "request denied" for suspected bots.
+    # 999 is LinkedIn's own "request denied" for suspected bots.
     if response is not None and response.status in (429, 999):
         raise SourceBlocked(f"LinkedIn answered HTTP {response.status} (rate limited). Stopping for today.")
+
+
+def _launch_kw(headless: bool, browser_executable: str | None) -> dict:
+    kw = {"headless": headless}
+    if browser_executable:
+        kw["executable_path"] = browser_executable
+    return kw
 
 
 class LinkedInSource:
@@ -238,54 +211,38 @@ class LinkedInSource:
     def __init__(self, *, headless: bool, delay_seconds, page_timeout_seconds: float,
                  storage_state: str | None = None, browser_executable: str | None = None,
                  max_page_loads: int | None = None, signin_retry_minutes=()):
-        """All tuning comes from [discovery] in config.toml (defaults in config.DISCOVERY_DEFAULTS)."""
         self.headless = headless
         self.delay = tuple(delay_seconds)
         self.timeout_ms = int(page_timeout_seconds * 1000)
         self.storage_state = storage_state or None
         self.browser_executable = browser_executable
-        # Pages this source may still open in this run (search + job pages). None = no limit.
-        self.max_page_loads = max_page_loads
+        self.max_page_loads = max_page_loads  # pages left for this run; None = no limit
         self.page_loads = 0
         self.signin_retry_minutes = tuple(float(m) for m in signin_retry_minutes)
         self._pw = self._browser = self._ctx = None
 
-    # ---- browser lifecycle ----
     def _context(self):
         if self._ctx is None:
             from playwright.sync_api import sync_playwright
 
             self._pw = sync_playwright().start()
-            kw = {"headless": self.headless}
-            if self.browser_executable:
-                kw["executable_path"] = self.browser_executable
-            self._browser = self._pw.chromium.launch(**kw)
-            self._ctx = self._browser.new_context(
-                storage_state=self.storage_state,
-                locale="en-CA",
-                timezone_id="America/Toronto",
-                viewport={"width": 1280, "height": 900},
-            )
+            self._browser = self._pw.chromium.launch(**_launch_kw(self.headless, self.browser_executable))
+            self._ctx = self._browser.new_context(storage_state=self.storage_state, locale="en-CA",
+                                                  timezone_id="America/Toronto", viewport={"width": 1280, "height": 900})
         return self._ctx
 
     def close(self) -> None:
         for obj, meth in ((self._ctx, "close"), (self._browser, "close"), (self._pw, "stop")):
-            try:
+            with suppress(Exception):
                 if obj:
                     getattr(obj, meth)()
-            except Exception:  # noqa: BLE001
-                pass
         self._pw = self._browser = self._ctx = None
 
     def _pause(self):
         time.sleep(random.uniform(*self.delay))
 
     def _goto(self, page, url: str) -> None:
-        """Every LinkedIn page load goes through here: budget check, random wait, block check.
-
-        A sign-in page is retried after each of signin_retry_minutes; once those run out
-        it is treated as a block.
-        """
+        """Every page load goes through here: budget check, random wait, block check, sign-in retries."""
         for wait_min in (*self.signin_retry_minutes, None):
             if self.max_page_loads is not None and self.page_loads >= self.max_page_loads:
                 raise PageBudgetExhausted(f"Used the page-load budget ({self.max_page_loads}) for today.")
@@ -302,7 +259,6 @@ class LinkedInSource:
                 log.info("%s Trying again in %g min.", e, wait_min)
                 time.sleep(wait_min * 60)
 
-    # ---- scraping ----
     def search(self, keywords: str, location: str, *, max_age_days: int = 7, limit: int = 10,
                seen: Callable[[str], bool] = lambda _id: False, experience=(), job_type=(), remote=(),
                ) -> Iterator[JobPosting]:
@@ -343,18 +299,12 @@ class LinkedInSource:
 
     def _detail(self, ctx, card: dict, keywords: str) -> JobPosting | None:
         page = ctx.new_page()
-        url = VIEW_URL.format(id=card["id"])
         try:
-            self._goto(page, url)
-            try:
+            self._goto(page, VIEW_URL.format(id=card["id"]))
+            with suppress(Exception):
                 page.wait_for_selector(".top-card-layout__title, h1", timeout=self.timeout_ms // 4)
-            except Exception:  # noqa: BLE001
-                pass
-            # Expand "show more" so the description is complete; ignore if absent.
-            try:
+            with suppress(Exception):  # expand "show more" so the description is complete
                 page.locator("button.show-more-less-html__button--more").first.click(timeout=1500)
-            except Exception:  # noqa: BLE001
-                pass
             d = page.evaluate(EXTRACT_DETAIL_JS)
         finally:
             page.close()
@@ -365,13 +315,11 @@ class LinkedInSource:
 
 def merge_card_and_detail(card: dict, d: dict, keywords: str | None = None, now: datetime | None = None) -> JobPosting:
     crit = d.get("criteria") or {}
-    emp = crit.get("employment type")
     pills = d.get("pills") or []
-    if not emp:
-        emp = next((p for p in pills if re.search(r"full-time|part-time|internship|contract|temporary", p, re.I)), None)
+    emp = crit.get("employment type") or next(
+        (p for p in pills if re.search(r"full-time|part-time|internship|contract|temporary", p, re.I)), None)
     posted = parse_posted(card.get("posted"), card.get("posted_text"), now)
     detail_posted = relative_to_datetime(d.get("posted_text"), now)
-    # The card's <time datetime> is a date only; a relative time from the detail page is more precise.
     if detail_posted and (not posted or abs((detail_posted - posted).days) <= 1):
         posted = detail_posted
     hm = d.get("hiring") or {}
@@ -414,10 +362,7 @@ def interactive_login(storage_state_path: str, browser_executable: str | None = 
 
     Path(storage_state_path).parent.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
-        kw = {"headless": False}
-        if browser_executable:
-            kw["executable_path"] = browser_executable
-        browser = pw.chromium.launch(**kw)
+        browser = pw.chromium.launch(**_launch_kw(False, browser_executable))
         ctx = browser.new_context()
         page = ctx.new_page()
         page.goto("https://www.linkedin.com/login")

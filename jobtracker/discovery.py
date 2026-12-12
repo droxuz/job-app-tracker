@@ -4,12 +4,14 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, time, timedelta, timezone
+from typing import Callable, Iterable
 from zoneinfo import ZoneInfo
 
 from . import db
 from .config import Config, Search
 from .scrapers import JobPosting, PageBudgetExhausted, SourceBlocked, make_source
 from .scrapers.base import mentions_internship
+from .scrapers.jobspy_source import JOB_TYPES
 
 log = logging.getLogger(__name__)
 
@@ -26,19 +28,32 @@ def split_quota(total: int, n: int) -> list[int]:
     return [base + (1 if i < extra else 0) for i in range(n)]
 
 
-# [[discovery.searches]] job_type codes -> employment types as the sites write them, minus
-# anything that isn't a letter ("Full-time" and JobSpy's "Fulltime" both become "fulltime").
-JOB_TYPE_NAMES = {"F": "fulltime", "P": "parttime", "C": "contract", "T": "temporary", "I": "internship",
-                  "V": "volunteer"}
+def _share_rounds(items: Iterable, left: Callable[[], int], take: Callable[[object, int], int],
+                  short: Callable[[object, int, int], None]) -> None:
+    """Split left() evenly over the items, round after round. An item that takes fewer than its
+    share drops out (short() is told), and what it left is split over the others next round."""
+    active = list(items)
+    while active and (n := left()) > 0:
+        still_active = []
+        for item, want in zip(active, split_quota(n, len(active))):
+            got = take(item, want) if want else 0
+            if got >= want:
+                still_active.append(item)
+            else:
+                short(item, got, want)
+        active = still_active
+
+
+# Employment types as the sites write them, minus anything that isn't a letter
+# ("Full-time" and JobSpy's "Fulltime" both become "fulltime").
+JOB_TYPE_NAMES = JOB_TYPES
 # remote codes: 1 on-site, 2 remote, 3 hybrid
 WORKPLACE_CODES = (("hybrid", "3"), ("remote", "2"), ("on-?site|in[- ]?person|in[- ]office", "1"))
 
 
 def mismatch(job: JobPosting, s: Search) -> str | None:
-    """Why `job` doesn't fit search `s`, or None if it does. Sites treat search filters as hints
-    (Indeed takes one job type at most and matches keywords loosely, so "IT intern" brings back
-    IT Support Analyst roles), so each result is checked against the search before it's saved.
-    A field the site left blank passes."""
+    """Why `job` doesn't fit search `s`, or None if it does. Sites treat filters as hints (Indeed
+    matches "IT intern" to IT Support Analyst roles), so results are re-checked. Blank fields pass."""
     if mentions_internship(s.keywords) and not job.is_internship:
         return "not an internship"
     wanted = {JOB_TYPE_NAMES[t] for t in s.job_type if t in JOB_TYPE_NAMES}
@@ -54,19 +69,24 @@ def mismatch(job: JobPosting, s: Search) -> str | None:
     return None
 
 
+def _site(source_name: str) -> str:
+    """"linkedin" and "jobspy:linkedin" both hit LinkedIn from the same IP, so they share blocks."""
+    return source_name.split(":")[-1]
+
+
 def _cooldown_until(conn, source_name: str) -> datetime | None:
-    v = db.get_state(conn, f"cooldown_until:{source_name}")
+    v = db.get_state(conn, f"cooldown_until:{_site(source_name)}")
     return datetime.fromisoformat(v) if v else None
 
 
 def _start_cooldown(conn, source_name: str, base_hours: float) -> datetime:
     """Back off after a block: base_hours, then twice that if blocked again on the next try, up to a day."""
-    key = f"block_streak:{source_name}"
-    streak = int(db.get_state(conn, key) or 0) + 1
+    site = _site(source_name)
+    streak = int(db.get_state(conn, f"block_streak:{site}") or 0) + 1
     hours = min(base_hours * 2 ** (streak - 1), max(base_hours, 24))
     until = (datetime.now(timezone.utc) + timedelta(hours=hours)).replace(microsecond=0)
-    db.set_state(conn, key, str(streak))
-    db.set_state(conn, f"cooldown_until:{source_name}", until.isoformat())
+    db.set_state(conn, f"block_streak:{site}", str(streak))
+    db.set_state(conn, f"cooldown_until:{site}", until.isoformat())
     return until
 
 
@@ -97,7 +117,7 @@ def prune(conn, searches: list[Search], *, dry_run: bool = False) -> dict:
         conn.executemany("DELETE FROM job_aliases WHERE job_id=?", ids)
         conn.executemany("DELETE FROM jobs WHERE id=?", ids)
         conn.commit()
-    return {"removed" if not dry_run else "would_remove": len(found)}
+    return {"would_remove" if dry_run else "removed": len(found)}
 
 
 def _empty_summary() -> dict:
@@ -115,35 +135,27 @@ def _add(total: dict | None, s: dict) -> dict:
 
 
 def run_all(cfg: Config, *, limit: int | None = None) -> dict:
-    """Run every configured source, splitting the day's cap between them the way run() splits a
-    source's share between its searches: 40 over two sources is 20 each. A source that brings
-    fewer than its share (out of postings, blocked, cooling down, at its source_caps limit or
-    out of page loads) drops out, and what it left is split over the others, round after round."""
+    """Run every source, splitting the day's cap between them as run() splits a source's share
+    between its searches; a source that brings fewer than its share hands the rest to the others."""
     per_source: dict[str, dict] = {}
     cap_total = int(limit or cfg.discovery["max_jobs_per_day"])
-    active = list(cfg.discovery["sources"])
-    while active:
+
+    def saved_today() -> int:
         with db.session(cfg.database) as conn:
-            left = cap_total - db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))
-        if left <= 0:
-            break
-        still_active = []
-        for name, want in zip(active, split_quota(left, len(active))):
-            if want == 0:
-                still_active.append(name)
-                continue
-            s = run(cfg, source_name=name, limit=limit, quota=want, warn_floor=False)
-            per_source[name] = _add(per_source.get(name), s)
-            if s["inserted"] >= want:
-                still_active.append(name)
-            else:
-                log.info("%s brought %d of its %d; the rest goes to the other sources.", name, s["inserted"], want)
-        active = still_active
+            return db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))
+
+    def take(name: str, want: int) -> int:
+        s = run(cfg, source_name=name, limit=limit, quota=want, warn_floor=False)
+        per_source[name] = _add(per_source.get(name), s)
+        return s["inserted"]
+
+    _share_rounds(cfg.discovery["sources"], lambda: cap_total - saved_today(), take,
+                  lambda name, got, want: log.info("%s brought %d of its %d; the rest goes to the other sources.",
+                                                   name, got, want))
     for name in cfg.discovery["sources"]:  # list every source, including ones with nothing left to do
         per_source.setdefault(name, _empty_summary())
     total = {"inserted": sum(s["inserted"] for s in per_source.values()), "sources": per_source}
-    with db.session(cfg.database) as conn:
-        today = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone))
+    today = saved_today()
     floor = min(int(cfg.discovery["min_jobs_per_day"]), cap_total)   # --limit below the floor lowers the target
     if today >= cap_total and total["inserted"] == 0:
         log.info("Today's cap of %d is already met (%d saved today). Use --limit with a higher number "
@@ -170,9 +182,9 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         remaining = max(0, cap - already)
         source_cap = d.get("source_caps", {}).get(source_name)
         if source_cap is not None:  # e.g. keep LinkedIn's share small
-            mine = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone), source_name.split(":")[-1])
+            mine = db.jobs_discovered_since(conn, start_of_local_day_utc(cfg.timezone), _site(source_name))
             remaining = min(remaining, max(0, int(source_cap) - mine))
-        if quota is not None:  # this source's share when several split the day
+        if quota is not None:
             remaining = min(remaining, quota)
         summary["remaining_before"] = remaining
         if remaining == 0:
@@ -181,7 +193,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         until = _cooldown_until(conn, source_name)
         if until and datetime.now(timezone.utc) < until:
             summary["blocked"] = f"Cooling down after a block until {until.isoformat()}."
-            log.warning("%s Not contacting %s.", summary["blocked"], source_name)
+            log.warning("%s Not contacting %s.", summary["blocked"], _site(source_name))
             return summary
         pages_left = page_budget - db.page_loads_since(conn, start_of_local_day_utc(cfg.timezone), source_name)
         if pages_left <= 0:
@@ -205,7 +217,10 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
         def run_search(i: int, want: int) -> int:
             s, got = searches[i], 0
             skip = rejected.setdefault(i, set())
-            known = lambda ext_id: ext_id in skip or db.job_known(conn, db_source, ext_id)  # noqa: E731
+
+            def known(ext_id: str) -> bool:
+                return ext_id in skip or db.job_known(conn, db_source, ext_id)
+
             while got < want:
                 asked, yielded, dups = want - got, 0, 0
                 for job in src.search(s.keywords, s.location, max_age_days=max_age, limit=asked, seen=known,
@@ -237,31 +252,16 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
                                  job.posted_at, job.is_internship, job.hiring_manager or "-")
                         if got >= want:
                             break
-                # Copies and misfits used up part of what was asked for. They're now known, so ask
-                # again for the rest; stop when the source ran out or nothing was skipped.
+                # Skipped copies and misfits are now known, so ask again for the rest unless
+                # the source ran out or nothing was skipped.
                 if yielded < asked or not dups:
                     break
             return got
 
         try:
-            # Split the day's quota evenly (10 over 3 searches -> 4, 3, 3). A search
-            # that returns fewer than it was asked for has run out of new postings;
-            # its shortfall is re-split over the searches that still have some,
-            # round after round, until the quota is met or every search is out.
-            active = list(range(len(searches)))
-            while active and summary["inserted"] < remaining:
-                shares = split_quota(remaining - summary["inserted"], len(active))
-                still_active = []
-                for i, want in zip(active, shares):
-                    if want == 0:
-                        still_active.append(i)
-                        continue
-                    got = run_search(i, want)
-                    if got >= want:
-                        still_active.append(i)
-                    else:
-                        log.info("Search %r ran out of new postings (%d of %d).", searches[i].keywords, got, want)
-                active = still_active
+            _share_rounds(range(len(searches)), lambda: remaining - summary["inserted"], run_search,
+                          lambda i, got, want: log.info("Search %r ran out of new postings (%d of %d).",
+                                                        searches[i].keywords, got, want))
         except PageBudgetExhausted as e:
             log.info("%s", e)
         except SourceBlocked as e:
@@ -277,7 +277,7 @@ def run(cfg: Config, *, source_name: str = "linkedin", limit: int | None = None,
                 src.close()
             summary["page_loads"] = int(getattr(src, "page_loads", 0))
             if error is None:
-                db.set_state(conn, f"block_streak:{source_name}", "0")  # a clean run resets the backoff
+                db.set_state(conn, f"block_streak:{_site(source_name)}", "0")  # a clean run resets the backoff
             conn.execute("UPDATE scrape_runs SET finished_at=?, seen=?, inserted=?, page_loads=?, error=? WHERE id=?",
                          (db.utcnow(), summary["seen"], summary["inserted"], summary["page_loads"], error, run_id))
             conn.commit()

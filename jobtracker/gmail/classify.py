@@ -298,6 +298,8 @@ def _clean_title(s: str | None) -> str | None:
     s = re.sub(r"^(?:job|position|role|requisition):\s*", "", s, flags=re.I)  # "application for job: Summer Intern"
     s = re.sub(r"\s*(?:-\s*)?(?:Preferred Candidate/)?(?:JR\d+|R_\d+)$", "", s).strip(" -/")
     s = re.sub(r"^(?:JR|R_)\d+\s+|\s*\(Fill Date:[^)]*\)|\s+-\s+\d+$", "", s).strip(" -")
+    # A trailing reference number: "(reference code 136083)", "(Req 4411)", "(136083)"; "(AI/ML)" stays
+    s = re.sub(r"\s*\((?:(?:reference|ref|req|requisition|job)\b[^)]*|#?\d{4,})\)$", "", s, flags=re.I)
     # "Software Engineer co-op is on its way", "Data Analyst position"
     s = re.sub(r"\s+(?:is on (?:its|the) way|(?:has been|was|is being) (?:received|submitted|sent|reviewed)|"
                r"position|role)$", "", s, flags=re.I)

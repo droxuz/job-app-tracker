@@ -1,11 +1,4 @@
-"""SQLite storage for jobs, applications and their status history.
-
-SQLite was picked over Postgres because this is a single-user tracker: the whole
-database is one file you can back up or copy, there's no server to run, and both
-the web app and Grafana (via the frser-sqlite-datasource plugin) can read it.
-Every query here is plain SQL, so moving to Postgres later is mostly a matter of
-swapping the connection.
-"""
+"""SQLite storage for jobs, applications and their status history (one file, readable by Grafana)."""
 from __future__ import annotations
 
 import re
@@ -15,9 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-# Pipeline order. A status only moves "forward" (higher rank) automatically;
-# terminal states share the top rank so a later rejection can replace an offer
-# thread etc. Manual edits from the web app can set anything.
+# Statuses only move forward automatically; terminal states share the top rank so one can replace another.
 STATUS_RANK = {
     "saved": 0,
     "applied": 1,
@@ -140,8 +131,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return conn
 
 
-# Columns added after the first release. CREATE TABLE IF NOT EXISTS leaves an
-# existing table alone, so older databases get them here.
+# Columns added after the first release; CREATE TABLE IF NOT EXISTS leaves older tables alone.
 _ADDED_COLUMNS = {
     "jobs": ["company_url TEXT", "workplace_type TEXT", "salary TEXT", "applicants INTEGER", "apply_type TEXT",
              "industries TEXT", "job_function TEXT", "insights TEXT",
@@ -171,10 +161,8 @@ def session(path: str | Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-# ---------- jobs ----------
-
 def upsert_job(conn: sqlite3.Connection, job: dict) -> tuple[int, bool]:
-    """Insert a job; returns (id, inserted). Existing rows get missing fields filled."""
+    """Returns (id, inserted). Existing rows get missing fields filled."""
     row = conn.execute(
         "SELECT id FROM jobs WHERE source=? AND external_id=?",
         (job["source"], job["external_id"]),
@@ -200,9 +188,8 @@ def upsert_job(conn: sqlite3.Connection, job: dict) -> tuple[int, bool]:
 
 def job_known(conn: sqlite3.Connection, source: str, external_id: str) -> bool:
     """Already saved, or already recognised as a copy of a saved job."""
-    return bool(conn.execute("SELECT 1 FROM jobs WHERE source=? AND external_id=?", (source, external_id)).fetchone()
-                or conn.execute("SELECT 1 FROM job_aliases WHERE source=? AND external_id=?",
-                                (source, external_id)).fetchone())
+    return any(conn.execute(f"SELECT 1 FROM {table} WHERE source=? AND external_id=?", (source, external_id)).fetchone()
+               for table in ("jobs", "job_aliases"))
 
 
 _NOISE = {"summer", "fall", "winter", "spring", "term", "month", "months", "remote", "hybrid", "onsite", "on",
@@ -221,9 +208,9 @@ def _city(loc: str | None) -> str | None:
 
 
 def find_duplicate_job(conn: sqlite3.Connection, job: dict, days: int = 30) -> int | None:
-    """A job from another source with the same company, the same title words and the same
-    city in the last `days` days: the same posting seen on LinkedIn, Indeed and the company
-    site. Strict on titles ("Software Engineer I" vs "II" are different jobs)."""
+    """Same company, title words and city from another source in the last `days` days.
+
+    Strict on titles: "Software Engineer I" vs "II" are different jobs."""
     key, title = norm_company(job.get("company")), _job_title_key(job.get("title"))
     if not key or not title:
         return None
@@ -249,9 +236,8 @@ def record_duplicate(conn: sqlite3.Connection, job_id: int, job: dict) -> None:
 
 
 def page_loads_since(conn: sqlite3.Connection, since_iso: str, source: str) -> int:
-    row = conn.execute("SELECT COALESCE(SUM(page_loads), 0) FROM scrape_runs WHERE source=? AND started_at >= ?",
-                       (source, since_iso)).fetchone()
-    return int(row[0])
+    return int(conn.execute("SELECT COALESCE(SUM(page_loads), 0) FROM scrape_runs WHERE source=? AND started_at >= ?",
+                            (source, since_iso)).fetchone()[0])
 
 
 def jobs_discovered_since(conn: sqlite3.Connection, since_iso: str, source: str | None = None) -> int:
@@ -263,20 +249,13 @@ def jobs_discovered_since(conn: sqlite3.Connection, since_iso: str, source: str 
     return conn.execute(q, args).fetchone()[0]
 
 
-# ---------- applications ----------
-
 def norm_company(name: str | None) -> str:
-    import re
-
-    s = (name or "").lower()
-    s = re.sub(r"[^a-z0-9 ]+", " ", s)
+    s = re.sub(r"[^a-z0-9 ]+", " ", (name or "").lower())
     s = re.sub(r"\b(inc|incorporated|ltd|limited|llc|corp|corporation|co|company|canada|careers|recruiting|talent acquisition|hr|the)\b", " ", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
 def _title_tokens(t: str | None) -> set[str]:
-    import re
-
     t = re.sub(r"\b(jr|r)_?\d+\b|preferred candidate", " ", (t or "").lower())
     return {w for w in re.findall(r"[a-z0-9+#]+", t) if w not in {"the", "a", "an", "of", "and", "for", "at", "to", "-"}}
 
@@ -288,10 +267,8 @@ def titles_match(a: str | None, b: str | None) -> bool:
         return False
     if ta == tb:
         return True
-    sa, sb = " ".join(sorted(ta)), " ".join(sorted(tb))
-    na = " ".join(w for w in (a or "").lower().split())
-    nb = " ".join(w for w in (b or "").lower().split())
-    return len(ta & tb) / len(ta | tb) >= 0.85 or (min(len(na), len(nb)) >= 12 and (na in nb or nb in na)) or sa == sb
+    na, nb = " ".join((a or "").lower().split()), " ".join((b or "").lower().split())
+    return len(ta & tb) / len(ta | tb) >= 0.85 or (min(len(na), len(nb)) >= 12 and (na in nb or nb in na))
 
 
 def canonical_company(conn: sqlite3.Connection, company: str) -> str:
@@ -304,12 +281,7 @@ def canonical_company(conn: sqlite3.Connection, company: str) -> str:
 
 
 def find_application(conn: sqlite3.Connection, company: str, title: str | None = None):
-    """Match an email to an application by company, and by role when the email names one.
-
-    One company can have several applications (Sun Life API Developer, Sun Life DevOps ...),
-    so when the email names a role and no application at that company has a similar role,
-    this returns None and the caller creates a new application.
-    """
+    """Match by company, and by role when given; None if the company has no application for that role."""
     key = norm_company(company)
     if not key:
         return None
@@ -317,17 +289,11 @@ def find_application(conn: sqlite3.Connection, company: str, title: str | None =
     if not rows:
         return None
     if title:
-        same = [r for r in rows if titles_match(title, r["title"])]
-        if same:
-            rows = same
-        else:
-            untitled = [r for r in rows if not r["title"]]
-            if not untitled:
-                return None
-            rows = untitled
+        rows = [r for r in rows if titles_match(title, r["title"])] or [r for r in rows if not r["title"]]
+        if not rows:
+            return None
     open_rows = [r for r in rows if STATUS_RANK.get(r["status"], 0) < 4]
-    pool = open_rows or rows
-    return max(pool, key=lambda r: r["last_update_at"] or "")
+    return max(open_rows or rows, key=lambda r: r["last_update_at"] or "")
 
 
 def application_by_title(conn: sqlite3.Connection, title: str | None):
@@ -359,7 +325,6 @@ def _company_match(a: str, b: str) -> bool:
         return False
     if a == b or a.replace(" ", "") == b.replace(" ", ""):  # "sunlife" vs "sun life"
         return True
-    # "rbc" vs "rbc royal bank", "shopify" vs "shopify commerce"
     short, long_ = sorted((a, b), key=len)
     return len(short) >= 3 and (long_.startswith(short + " ") or (" " + short + " ") in (" " + long_ + " "))
 
@@ -367,23 +332,21 @@ def _company_match(a: str, b: str) -> bool:
 def create_application(conn, *, company, title=None, location=None, url=None, status="saved",
                        applied_at=None, origin="manual", job_id=None, notes=None, when=None) -> int:
     now = when or utcnow()
-    cur = conn.execute(
+    return conn.execute(
         "INSERT INTO applications (job_id, company, title, location, url, status, applied_at, "
         "last_update_at, created_at, origin, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (job_id, company, title, location, url, status,
          applied_at or (now if STATUS_RANK.get(status, 0) >= 1 else None),
          now, utcnow(), origin, notes),
-    )
-    return cur.lastrowid
+    ).lastrowid
 
 
 def record_status(conn, application_id: int, status: str, *, source: str, occurred_at: str | None = None,
                   email_id=None, email_subject=None, email_from=None, snippet=None, thread_id=None,
                   force=False) -> bool:
-    """Log a status event and advance the application if it's a forward move (or forced).
+    """Log a status event and advance the application on a forward move (or when forced).
 
-    Returns True if a new event was recorded. Re-syncing the same Gmail message is a no-op.
-    """
+    Returns True if a new event was recorded; re-recording the same email_id is a no-op."""
     if status not in STATUS_RANK:
         raise ValueError(f"unknown status {status!r}")
     occurred_at = occurred_at or utcnow()
